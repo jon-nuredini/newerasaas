@@ -1,0 +1,15 @@
+# Architecture findings
+
+Architecture preparation: Tauri 2, React/TypeScript and FastAPI remain reasonable candidates based on successful native UI, loopback streaming, a limited rejection probe, cancellation propagation, and installer generation. They are not approved decisions. Desktop-mediated local inference, hosted topology, process authentication, tenant isolation, active-stream backend interruption, installed-app behavior, and active/whole-WebView memory remain unverified. The loopback service has no authentication, so production requires a separately designed trusted service and endpoint identity. Measured application-process idle working set was approximately 28.4 MB in five trials excluding WebView2 processes; it is not total application memory. See the validation report for raw startup measurements and limitations. Do not use this experiment to approve P01.
+
+Continuation: the native Tauri WebView was launched and visibly communicated with the local backend, rendered a mock response incrementally, and displayed an HTTP 422 rejection for an invalid schema example. This reduces uncertainty about the desktop-to-local-backend path but does not validate local inference, hosted deployment, security, cancellation or installation.
+
+React/TypeScript compilation and deterministic FastAPI validation worked. Tauri produced a Windows release executable after the missing test icon was supplied. A real loopback HTTP client received the mock response in order across separate chunks. This does not prove the Tauri WebView path, provider integration, deployed topology or business correctness.
+
+Local model inference is blocked because no running documented inference endpoint and model were identified. Desktop-mediated local inference remains a hypothesis: the server must validate all model-proposed arguments and must not trust local results as business state. A hosted service cannot directly address a client's localhost.
+
+No shell or filesystem plugin was deliberately added, but an actual negative native permission test is still required. The loopback service has no authentication; CORS is not an authentication mechanism. Do not use this test design for production or sensitive data. The interface's model status is static and cannot establish endpoint availability. Cancellation and failure controls are provisional and lack end-to-end evidence.
+
+Performance observations are limited to a single local health request and one intentionally delayed streaming run, recorded in VALIDATION_REPORT.md. The executable is 8,460,288 bytes, excluding dependencies and installer overhead. No startup, idle memory, GPU usage or model latency claims can be made.
+
+Tauri remains a candidate, not a selected architecture: a functioning native build, GUI interaction, packaging and security tests are still needed. React and FastAPI are viable for the tested compilation and backend slice only. Before P01, complete desktop feasibility and independent review, decide the identity/tenant/entitlement boundaries and approve an implementation-ready phase specification. Do not infer database suitability from this experiment.
