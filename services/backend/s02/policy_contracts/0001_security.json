@@ -1,0 +1,73 @@
+{
+  "revision": "0001_security",
+  "postgres_major": 17,
+  "protected_tables": [
+    "actors",
+    "organizations",
+    "memberships",
+    "synthetic_records",
+    "synthetic_links"
+  ],
+  "policies": [
+    {
+      "schema": "s02",
+      "table": "actors",
+      "name": "actor_self",
+      "command": "r",
+      "permissive": true,
+      "roles": [
+        "PUBLIC"
+      ],
+      "using": "(id = (NULLIF(current_setting('app.actor_id'::text, true), ''::text))::uuid)",
+      "with_check": null
+    },
+    {
+      "schema": "s02",
+      "table": "memberships",
+      "name": "membership_self",
+      "command": "r",
+      "permissive": true,
+      "roles": [
+        "PUBLIC"
+      ],
+      "using": "(actor_id = (NULLIF(current_setting('app.actor_id'::text, true), ''::text))::uuid)",
+      "with_check": null
+    },
+    {
+      "schema": "s02",
+      "table": "organizations",
+      "name": "organization_member",
+      "command": "r",
+      "permissive": true,
+      "roles": [
+        "PUBLIC"
+      ],
+      "using": "(active AND (EXISTS ( SELECT 1\n   FROM (s02.memberships m\n     JOIN s02.actors a ON ((a.id = m.actor_id)))\n  WHERE ((m.organization_id = organizations.id) AND m.active AND a.active))))",
+      "with_check": null
+    },
+    {
+      "schema": "s02",
+      "table": "synthetic_links",
+      "name": "tenant_access",
+      "command": "*",
+      "permissive": true,
+      "roles": [
+        "PUBLIC"
+      ],
+      "using": "((organization_id = (NULLIF(current_setting('app.organization_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1\n   FROM ((s02.memberships m\n     JOIN s02.actors a ON ((a.id = m.actor_id)))\n     JOIN s02.organizations o ON ((o.id = m.organization_id)))\n  WHERE ((m.organization_id = synthetic_links.organization_id) AND (m.actor_id = (NULLIF(current_setting('app.actor_id'::text, true), ''::text))::uuid) AND m.active AND a.active AND o.active))))",
+      "with_check": "((organization_id = (NULLIF(current_setting('app.organization_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1\n   FROM ((s02.memberships m\n     JOIN s02.actors a ON ((a.id = m.actor_id)))\n     JOIN s02.organizations o ON ((o.id = m.organization_id)))\n  WHERE ((m.organization_id = synthetic_links.organization_id) AND (m.actor_id = (NULLIF(current_setting('app.actor_id'::text, true), ''::text))::uuid) AND m.active AND a.active AND o.active))))"
+    },
+    {
+      "schema": "s02",
+      "table": "synthetic_records",
+      "name": "tenant_access",
+      "command": "*",
+      "permissive": true,
+      "roles": [
+        "PUBLIC"
+      ],
+      "using": "((organization_id = (NULLIF(current_setting('app.organization_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1\n   FROM ((s02.memberships m\n     JOIN s02.actors a ON ((a.id = m.actor_id)))\n     JOIN s02.organizations o ON ((o.id = m.organization_id)))\n  WHERE ((m.organization_id = synthetic_records.organization_id) AND (m.actor_id = (NULLIF(current_setting('app.actor_id'::text, true), ''::text))::uuid) AND m.active AND a.active AND o.active))))",
+      "with_check": "((organization_id = (NULLIF(current_setting('app.organization_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1\n   FROM ((s02.memberships m\n     JOIN s02.actors a ON ((a.id = m.actor_id)))\n     JOIN s02.organizations o ON ((o.id = m.organization_id)))\n  WHERE ((m.organization_id = synthetic_records.organization_id) AND (m.actor_id = (NULLIF(current_setting('app.actor_id'::text, true), ''::text))::uuid) AND m.active AND a.active AND o.active))))"
+    }
+  ]
+}

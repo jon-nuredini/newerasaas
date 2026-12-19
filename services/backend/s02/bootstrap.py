@@ -5,6 +5,7 @@ import psycopg
 from psycopg import sql
 
 from .privileges import require_dedicated_database, verify_privileges
+from .policy_integrity import verify_policy_integrity
 
 
 def bootstrap(admin_dsn, migration_password, application_password):
@@ -61,6 +62,7 @@ def bootstrap(admin_dsn, migration_password, application_password):
         connection.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(database))
         connection.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO s02_migrator, s02_app").format(database))
         verify_privileges(connection.execute)
+        verify_policy_integrity(connection.execute)
 
 
 if __name__ == "__main__":
