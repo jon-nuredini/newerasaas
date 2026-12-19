@@ -91,16 +91,24 @@ Inspect the version-controlled policy contract, catalog comparison and bootstrap
 
 [CI run 50498263695](https://github.com/jon-nuredini/newerasaas/actions/runs/50498263695) passed on the source revision, including Linux PostgreSQL and Windows native checks. This is implementation-agent evidence.
 
-## P01-S03 implementation review handoff
+## P01-S03 implementation review handoff (historical, accepted below)
 
 Review `codex/p01-s03` source `200ab585b1a549516704f2e175a0f9b6d52132b2` against accepted S02 main baseline `fa8dd707a3e5f16f96cc2ead89f7ac0959fc4ae7`. Read `harness/S03_VALIDATION_REPORT.md` and inspect actual routes, permission rules, entitlement injection, production artifact behavior and PostgreSQL state assertions.
 
 Challenge role-to-permission decisions, unknown permissions and entitlements, membership revocation between request entry and operation, client tenant and record ID manipulation, denied-operation state, error disclosure and S02 policy integrity. Verify CI run 50505370681 and reproduce the tests against PostgreSQL 17.12. The implementation's permission assumption is owner read/create, employee read, denied none. Record whether this mapping fits the approved P01 scope. Include reviewer provenance, prior participation and exact reviewed revision under GOV-001. Founder S03 acceptance and integration into `main` are pending review.
 
-## Targeted S03-01 identifier isolation review
+## Targeted S03-01 identifier isolation review handoff (historical, accepted below)
 
 Review corrected source and tests at `6d7e8af97c3028fe0dd2b450f15eb553e03c1495` against defective source `200ab585b1a549516704f2e175a0f9b6d52132b2` and accepted S02 main `fa8dd707a3e5f16f96cc2ead89f7ac0959fc4ae7`. The implementation correction is commit `2b0dbb6f26c14c7ed84a190007c3e1aa095d706a`; the follow-up safe database failure test is `6d7e8af97c3028fe0dd2b450f15eb553e03c1495`. The founder accepted the independent review as actionable. The founder approved the provisional owner read/create, employee read-only and denied no-access role map for foundation scope.
 
 Inspect the identifier-free creation contract, server-side `uuid4()` generation, pre-database request rejection and transaction use. Reproduce uniform rejection for foreign-existing, authorized-tenant-existing, fresh and malformed IDs, plus unexpected identifier field names. Verify the rejected requests execute no application SQL, leave both tenants unchanged, and that successful creations receive distinct generated IDs persisted to the authorized tenant. Challenge authorization and entitlement denials and safe database error handling. The corrected full suite passed 59 tests on PostgreSQL 17.12. CI run `50514066429` passed the 59-test restricted-role PostgreSQL suite, dependency advisory check, Windows desktop build and Windows Python checks (2 passed, 57 platform-specific tests skipped). S03-01 remains implemented and runtime-tested pending independent verification and S03 founder acceptance.
 
 The founder reported that Daybreak access was denied during the review. Treat this as unavailable supplementary evidence, not as a passed scan or required acceptance blocker. Preserve the documented in-flight authorization boundary, future agent authorization, production authentication, authenticated desktop transport and dependency hash limitations.
+
+## S03-01 independent review and founder acceptance record
+
+The founder accepts the independent review under GOV-001 with technical verdict APPROVE. The reviewer examined source and tests at `6d7e8af97c3028fe0dd2b450f15eb553e03c1495`; the accepted handoff is `e795a6742bf58cdd663d6a2916b89f40b55136d5`. The reviewer had participated in previous S02 and S03 reviews, did not participate in implementation or remediation, and did not provide exact model or session identifiers.
+
+The reviewer reports 59 independently passed PostgreSQL 17.12 tests with restricted application credentials: all 47 S02 regression tests and all 12 S03 tests. The original identifier existence leak was reproduced during the earlier independent review. The revised create contract and server-generated identifiers were independently verified. CI runs `50514066429` and `50515227573` completed successfully. S03-01 is VERIFIED CLOSED and S03 is formally accepted within its approved scope by the founder. This does not establish P01 phase acceptance or production security certification.
+
+Residual obligations remain as recorded in `S03_VALIDATION_REPORT.md`. Daybreak was unavailable supplementary evidence, not a passed scan. The exact previously reported disposable review directory cleanup remains a separate outstanding operational obligation.

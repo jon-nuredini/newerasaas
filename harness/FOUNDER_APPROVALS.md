@@ -24,8 +24,16 @@ Accepted finding dispositions are F01-F05 VERIFIED CLOSED; R01 and R02 VERIFIED 
 
 The founder authorizes integration of the accepted S02 branch into `main`, and separately authorizes P01-S03 implementation under the existing approved P01 specification, mapped to P01-AC02 and P01-AC03. S03 remains limited to tenant-scoped read/create operations, server-authoritative role authorization and independent mock entitlement checks. Production authentication, billing, live AI and subsequent slices remain outside scope.
 
-## P01-S03 founder decisions - 2026-12-19
+## P01-S03 initial founder decisions - 2026-12-19 (historical)
 
 The founder accepts the independent security review as actionable evidence under GOV-001 and confirms S03-01 as blocking until remediated and independently verified. The founder approves the provisional foundation role matrix for S03: owner may read and create, employee may read only, and denied has no access. This is not the permanent product authorization model.
 
 The founder reports Daybreak access was denied during the independent review. It is unavailable supplementary evidence, not a passed scan or mandatory acceptance blocker. The implementation correction is recorded in `S03_VALIDATION_REPORT.md`; independent verification and formal S03 acceptance remain pending.
+
+## P01-S03 formal acceptance and integration - 2026-12-19
+
+The founder accepts the completed independent AI security review under GOV-001 with technical verdict APPROVE. The accepted source and test revision is `6d7e8af97c3028fe0dd2b450f15eb553e03c1495`; the accepted review handoff is `e795a6742bf58cdd663d6a2916b89f40b55136d5`. S03-01 is VERIFIED CLOSED, and S03 is formally accepted within its approved scope. The founder authorizes fast-forward integration of `codex/p01-s03` into `main`. P01 phase acceptance remains NOT_RUN.
+
+The independent reviewer participated in prior S02 and S03 reviews, but did not participate in S03 implementation or remediation. Exact model and session identifiers were unavailable. The reviewer reports 59 independently passed PostgreSQL 17.12 tests using restricted application credentials: 47 S02 regression tests and 12 S03 tests. The original identifier existence leakage was reproduced during the earlier independent review; the corrected identifier isolation was independently verified. CI runs `50514066429` and `50515227573` passed. This AI review is not human review, external certification or production security certification.
+
+Preserve the remaining limitations recorded in `S03_VALIDATION_REPORT.md`, including in-flight authorization changes, synthetic entitlements, future configurable authorization, production authentication, authenticated desktop transport, future AI agent execution authorization, dependency distribution hash verification, disposable review-directory cleanup and unavailable Daybreak access.
