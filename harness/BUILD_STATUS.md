@@ -1,11 +1,11 @@
 # Build Status Ledger
 
-**Current state:** P00 passed for its documentation scope. P01-S01 is in progress and has not been accepted. Update only with explicit authorization and actual evidence.
+**Current state:** P00 passed for its documentation scope. P01-S01 passed scoped R2 validation and conditional founder acceptance. P01 remains R4 and is not accepted. S02 design preparation only is authorized. Update only with explicit authorization and actual evidence.
 
 | Phase | Planning status | Implementation status | Phase validation | Evidence / approval |
 |---|---|---|---|---|
 | [P00](../docs/roadmap/phases/PHASE_00_GENESIS.md) | Founder-approved baseline | Preparation completed | PASS | See `harness/P00_READINESS_REPORT.md` and `harness/FOUNDER_APPROVALS.md` |
-| [P01](../docs/roadmap/phases/PHASE_01_FOUNDATION.md) | Working specification approved | S01 in progress | NOT_RUN | S01 authorized; later slices not authorized; actual CI unavailable until private remote and authorized push |
+| [P01](../docs/roadmap/phases/PHASE_01_FOUNDATION.md) | Working specification approved | S01 accepted | NOT_RUN | S01 source 1ee71f19eef9ab45a9802812e69cc2630910ccc4; [CI passed](https://github.com/jon-nuredini/newerasaas/actions/runs/50389421704); S02 implementation not authorized |
 | [P02](../docs/roadmap/phases/PHASE_02_INTELLIGENCE.md) | Proposed brief | Not started | NOT_RUN | None recorded |
 | [P03](../docs/roadmap/phases/PHASE_03_CREATION.md) | Proposed brief | Not started | NOT_RUN | None recorded |
 | [P04](../docs/roadmap/phases/PHASE_04_UNDERSTANDING.md) | Proposed brief | Not started | NOT_RUN | None recorded |
@@ -21,7 +21,7 @@
 
 ## Current next action
 
-Continue founder-authorized S01 only and validate its actual behavior. EXP-001 active development ended; its validation remains BLOCKED. Its outstanding evidence destinations are in `docs/roadmap/EXP-001_CLOSURE_PROPOSAL.md`.
+Review the S02 security design and obtain separate implementation authorization. P01 phase readiness remains unassessed. EXP-001 active development ended; its validation remains BLOCKED. Its outstanding evidence destinations are in `docs/roadmap/EXP-001_CLOSURE_PROPOSAL.md`.
 
 ## Decisions and change history
 
