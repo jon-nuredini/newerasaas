@@ -23,3 +23,9 @@ The reviewer had participated in previous independent reviews, did not participa
 Accepted finding dispositions are F01-F05 VERIFIED CLOSED; R01 and R02 VERIFIED CLOSED; F06 ADEQUATE WITHIN CURRENT SCOPE; F07 DEFERRED FUTURE-PHASE OBLIGATION; and F08 ADEQUATE WITHIN CURRENT SCOPE, with authenticated transport requirements preserved for future desktop credential use. Runtime evidence and residual risks are recorded in `S02_VALIDATION_REPORT.md`. This acceptance does not establish P01 phase acceptance or production readiness.
 
 The founder authorizes integration of the accepted S02 branch into `main`, and separately authorizes P01-S03 implementation under the existing approved P01 specification, mapped to P01-AC02 and P01-AC03. S03 remains limited to tenant-scoped read/create operations, server-authoritative role authorization and independent mock entitlement checks. Production authentication, billing, live AI and subsequent slices remain outside scope.
+
+## P01-S03 founder decisions - 2026-12-19
+
+The founder accepts the independent security review as actionable evidence under GOV-001 and confirms S03-01 as blocking until remediated and independently verified. The founder approves the provisional foundation role matrix for S03: owner may read and create, employee may read only, and denied has no access. This is not the permanent product authorization model.
+
+The founder reports Daybreak access was denied during the independent review. It is unavailable supplementary evidence, not a passed scan or mandatory acceptance blocker. The implementation correction is recorded in `S03_VALIDATION_REPORT.md`; independent verification and formal S03 acceptance remain pending.
