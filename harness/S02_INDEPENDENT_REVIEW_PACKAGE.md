@@ -90,3 +90,9 @@ Review source `db2a8c35ec227a9c84c20f97f21559003300d991` against `b4649f87417438
 Inspect the version-controlled policy contract, catalog comparison and bootstrap and migration integration. Challenge each policy attribute, all five protected tables, unknown revisions, temporary policies and transactional rollback. Reproduce the baseline exposure and corrected tests using disposable PostgreSQL 17.12 resources. Check legitimate operations and state after rejected operations. Review the validation report and CI for the exact source revision. Record reviewer provenance and prior participation under GOV-001. Founder acceptance remains pending.
 
 [CI run 50498263695](https://github.com/jon-nuredini/newerasaas/actions/runs/50498263695) passed on the source revision, including Linux PostgreSQL and Windows native checks. This is implementation-agent evidence.
+
+## P01-S03 implementation review handoff
+
+Review `codex/p01-s03` source `200ab585b1a549516704f2e175a0f9b6d52132b2` against accepted S02 main baseline `fa8dd707a3e5f16f96cc2ead89f7ac0959fc4ae7`. Read `harness/S03_VALIDATION_REPORT.md` and inspect actual routes, permission rules, entitlement injection, production artifact behavior and PostgreSQL state assertions.
+
+Challenge role-to-permission decisions, unknown permissions and entitlements, membership revocation between request entry and operation, client tenant and record ID manipulation, denied-operation state, error disclosure and S02 policy integrity. Verify CI run 50505370681 and reproduce the tests against PostgreSQL 17.12. The implementation's permission assumption is owner read/create, employee read, denied none. Record whether this mapping fits the approved P01 scope. Include reviewer provenance, prior participation and exact reviewed revision under GOV-001. Founder S03 acceptance and integration into `main` are pending review.
