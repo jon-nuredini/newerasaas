@@ -18,3 +18,12 @@ Challenge each of the following with concrete attack or failure scenarios.
 10. Whether proposed acceptance tests actually detect these failures using real PostgreSQL roles and state assertions.
 
 For each finding report an ID, severity, exact file and section or line, exploitation or failure mechanism, impact, recommended correction and blocking status. Distinguish verified evidence from assumptions. Identify missing tests and explicitly assess the threat model's trust boundaries. Return APPROVE, APPROVE WITH REQUIRED CHANGES or REJECT for the design, with reviewer identity, date, scope and unresolved findings. Approval of design does not authorize implementation. If evidence is insufficient, state what is missing. A separate code and evidence review remains necessary after implementation.
+
+
+## Separate implementation review under GOV-001
+
+Start a new AI review session that did not participate in the implementation. Record model, session provenance and previous participation. Prefer a different model or reasoning approach where feasible. Review source da51f8046fab94bd55c008b0709af1757704d8ef and the accompanying validation report and handoff. Do not modify files or claim human approval.
+
+Inspect the actual code, migration policies and privileges, production artifact, dependency lock and CI. Reproduce S02-01 through S02-08 against the dedicated PostgreSQL environment. Challenge actor bootstrap, membership revocation, cross-tenant state, pool contamination and cancellation, migration failure and backfill, and test-auth exclusion. Check that positive assertions are mandatory and that reported evidence matches the source revision. Assess the documented replay and compromised-role limitations.
+
+Report concrete findings with severity, location, failure mechanism, reproduction and blocking status. Record the exact reviewed revision, commands and limitations. Return a technical recommendation and leave founder acceptance pending. If separation or evidence cannot be established, report the review as pending or blocked.
