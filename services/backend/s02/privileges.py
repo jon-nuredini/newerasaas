@@ -33,6 +33,12 @@ def verify_privileges(execute, *, complete=False):
     ).fetchone()
     if db[0] == "s02_app" or not db[1] or db[2]:
         violations.append("database privileges")
+    parameter_privileges = execute(
+        "SELECT count(*) FROM pg_parameter_acl "
+        "WHERE has_parameter_privilege('s02_app',parname,'SET, ALTER SYSTEM')"
+    ).fetchone()[0]
+    if parameter_privileges:
+        violations.append("application parameter privileges")
     for name, owner, create, grant, usage in execute(
         "SELECT nspname, pg_get_userbyid(nspowner), has_schema_privilege('s02_app',oid,'CREATE'), "
         "has_schema_privilege('s02_app',oid,'USAGE WITH GRANT OPTION'), "

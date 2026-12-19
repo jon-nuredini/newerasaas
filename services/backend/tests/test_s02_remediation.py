@@ -215,6 +215,32 @@ def test_r01_rejects_disabled_force_rls(database_factory):
         assert_seed_state(db)
 
 
+def test_r01_rejects_parameter_privilege_that_disables_constraints(database_factory):
+    with database_factory() as db:
+        db.migrate()
+        db.seed()
+        with db.connect_admin() as admin:
+            admin.execute("GRANT SET ON PARAMETER session_replication_role TO s02_app")
+        try:
+            with pytest.raises(RuntimeError, match="privilege"):
+                bootstrap(db.admin, make_url(db.migration).password, make_url(db.application).password)
+            with pytest.raises(RuntimeError, match="privilege"):
+                db.migrate()
+        finally:
+            # This grant is cluster-wide and belongs only to the test-created role.
+            with db.connect_admin() as admin:
+                admin.execute("REVOKE SET ON PARAMETER session_replication_role FROM s02_app")
+        db.migrate()
+        engine = create_application_engine(db.application)
+        try:
+            with pytest.raises(DBAPIError):
+                with request_transaction(engine) as connection:
+                    connection.execute(text("SET LOCAL session_replication_role = replica"))
+            assert_seed_state(db)
+        finally:
+            engine.dispose()
+
+
 @pytest.mark.parametrize("failure", ["python", "database"])
 def test_r02_caught_callback_failure_restores_policy_and_data(database_factory, failure):
     with database_factory() as db:
