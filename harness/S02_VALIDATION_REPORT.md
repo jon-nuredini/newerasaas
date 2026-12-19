@@ -76,3 +76,12 @@ Bearer replay until expiry, in-flight authorization decisions, compromised appli
 - Policy contracts are version controlled and derived from the clean migration definition. Verification occurs at bootstrap and migration boundaries. Continuous policy monitoring is outside the approved scope.
 - Independent verification of F02 and F05 and founder acceptance remain pending. Infrastructure and test results do not establish P01 acceptance.
 - [CI run 50498263695](https://github.com/jon-nuredini/newerasaas/actions/runs/50498263695) passed for the source revision. Linux PostgreSQL ran 47 tests and the advisory check passed. Windows completed the native Tauri build with 2 tests passed and 45 PostgreSQL tests skipped by design.
+
+## Accepted independent review and founder acceptance
+
+- **Accepted implementation:** `db2a8c35ec227a9c84c20f97f21559003300d991`.
+- **Accepted handoff:** `12f21f8c2373242e7bc98f4675ec2e3206258035`.
+- **Independent technical verdict:** APPROVE under GOV-001. The founder reports 47 independently passed tests and six additional adversarial probes. The reviewer did not participate in implementation or remediation, had participated in previous independent reviews, and exact model/session identifiers were unavailable. Probe details were not included in the founder acceptance record available here.
+- **CI:** [Run 50498263695](https://github.com/jon-nuredini/newerasaas/actions/runs/50498263695) passed at the implementation source. [Run 50499155071](https://github.com/jon-nuredini/newerasaas/actions/runs/50499155071) passed at the review handoff. Each includes successful Linux PostgreSQL security and Windows native checks.
+- **Finding disposition:** F01-F05 and R01/R02 VERIFIED CLOSED; F06 ADEQUATE WITHIN CURRENT SCOPE; F07 DEFERRED FUTURE-PHASE OBLIGATION; F08 ADEQUATE WITHIN CURRENT SCOPE with the future authenticated transport gate preserved.
+- **Founder decision:** S02 is formally accepted within its approved scope. This is not P01 phase acceptance, human certification or production security certification. Documented limitations remain applicable.

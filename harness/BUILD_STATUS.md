@@ -1,11 +1,11 @@
 # Build Status Ledger
 
-**Current state:** P00 passed for its documentation scope. P01-S01 passed scoped R2 validation and conditional founder acceptance. P01 remains R4 and is not accepted. S02 design preparation only is authorized. Update only with explicit authorization and actual evidence.
+**Current state:** P00 passed for its documentation scope. P01-S01 passed scoped R2 validation and conditional founder acceptance. P01-S02 is accepted within its approved scope at `db2a8c35ec227a9c84c20f97f21559003300d991`, with independent review and founder acceptance recorded. P01 overall acceptance remains NOT_RUN. P01-S03 implementation is founder-authorized within the approved foundation specification.
 
 | Phase | Planning status | Implementation status | Phase validation | Evidence / approval |
 |---|---|---|---|---|
 | [P00](../docs/roadmap/phases/PHASE_00_GENESIS.md) | Founder-approved baseline | Preparation completed | PASS | See `harness/P00_READINESS_REPORT.md` and `harness/FOUNDER_APPROVALS.md` |
-| [P01](../docs/roadmap/phases/PHASE_01_FOUNDATION.md) | Working specification approved | S01 accepted; S02 implemented, independent review pending | NOT_RUN | S01 source 1ee71f19eef9ab45a9802812e69cc2630910ccc4; [CI passed](https://github.com/jon-nuredini/newerasaas/actions/runs/50389421704); S02 evidence: [validation report](S02_VALIDATION_REPORT.md); independent review and founder acceptance pending |
+| [P01](../docs/roadmap/phases/PHASE_01_FOUNDATION.md) | Working specification approved | S01 accepted; S02 accepted; S03 authorized and in progress | NOT_RUN | S01 source 1ee71f19eef9ab45a9802812e69cc2630910ccc4; S02 source db2a8c35ec227a9c84c20f97f21559003300d991, handoff 12f21f8c2373242e7bc98f4675ec2e3206258035; [S02 validation and review](S02_VALIDATION_REPORT.md); overall P01 evidence and acceptance remain outstanding |
 | [P02](../docs/roadmap/phases/PHASE_02_INTELLIGENCE.md) | Proposed brief | Not started | NOT_RUN | None recorded |
 | [P03](../docs/roadmap/phases/PHASE_03_CREATION.md) | Proposed brief | Not started | NOT_RUN | None recorded |
 | [P04](../docs/roadmap/phases/PHASE_04_UNDERSTANDING.md) | Proposed brief | Not started | NOT_RUN | None recorded |
@@ -21,7 +21,7 @@
 
 ## Current next action
 
-Request the separate S02 implementation review under GOV-001, then founder acceptance. S02 implementation is authorized and available on the development branch. P01 phase readiness remains unassessed. EXP-001 active development ended; its validation remains BLOCKED. Its outstanding evidence destinations are in `docs/roadmap/EXP-001_CLOSURE_PROPOSAL.md`.
+Complete the authorized P01-S03 slice on `codex/p01-s03`, validate it against actual PostgreSQL and CI, then prepare it for separate independent technical review and founder acceptance. P01 phase readiness remains unassessed. EXP-001 active development ended; its validation remains BLOCKED. Its outstanding evidence destinations are in `docs/roadmap/EXP-001_CLOSURE_PROPOSAL.md`.
 
 ## Decisions and change history
 
@@ -32,3 +32,4 @@ Request the separate S02 implementation review under GOV-001, then founder accep
 | 2026-12-18 | P00/P01 | Founder approved ADR-001 through ADR-008 conditionally, EXP-001 closure sequence and P01 specification; authorized S01 subject to P00 entry | Founder message: P00 GENESIS / P01 FOUNDATION S01 implementation |
 | 2026-12-18 | P00/P01 | Founder explicitly approved product, quality, roadmap and engineering documents; S01 authorization reaffirmed | See `harness/FOUNDER_APPROVALS.md`; P00 consistency evidence remains under assessment |
 | 2026-12-19 | P01-S02 | GOV-001 adopted; S02 implemented at bf965ae4cbe77f99982865182f80c42efdbe2d40. Local and CI validation passed at da51f8046fab94bd55c008b0709af1757704d8ef; independent review and founder acceptance pending. | FOUNDER_APPROVALS.md and S02_VALIDATION_REPORT.md |
+| 2026-12-19 | P01-S02/S03 | Founder accepted S02 after independent AI review. F01-F05 and R01/R02 verified closed, with F06/F08 adequate within S02 scope and F07 deferred. S02 main integration and S03 implementation are authorized. P01 phase acceptance remains NOT_RUN. | FOUNDER_APPROVALS.md and S02_VALIDATION_REPORT.md |
