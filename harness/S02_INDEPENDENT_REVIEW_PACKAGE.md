@@ -54,3 +54,11 @@ Original review baseline is b8502946ee51680b6832af9b97bf2a3f4efe5f44. The revise
 | F08 | Credential transport gate | S02 harness only, future desktop transport gate | Local service impersonation |
 
 The qualified reviewer should independently verify each design correction, challenge the residual risks and record findings, severity, required changes and disposition. F01-F05 remain pending verification. No DESIGN CORRECTED status constitutes VERIFIED CLOSED. Runtime tests and founder authorization remain separate gates.
+
+## Targeted F05 verification handoff
+
+The founder accepted the AI-assisted technical findings from review of 5c4c7b54d141a5012f01f7bdda56dd4497b731d7 as remediation input. That review reported F01-F04 and F06-F08 as DESIGN ADEQUATE and F05 as PARTIALLY ADDRESSED. These are technical assessments, with qualified independent approval still pending.
+
+Verify F05 against the revised acceptance matrix in S02_SECURITY_DESIGN.md and the S02-F05 record in S02_FINDINGS_RESOLUTION.md. Confirm S02-01 requires valid authentication and authoritative identity matches alongside all rejection cases, S02-02 requires successful bootstrap and next-request rejection after committed revocation, and S02-03 requires successful tenant reads and persisted synthetic writes alongside denied cross-tenant access and unchanged state. Confirm the local acceptance invariant prevents rejection-only success. Synthetic writes remain isolation fixtures.
+
+Record the exact reviewed commit, reviewer identity, findings and disposition. Runtime evidence remains outstanding for S02-01 through S02-08. Qualified independent design review, founder design approval and separate implementation authorization remain pending. No finding is VERIFIED CLOSED.

@@ -44,13 +44,13 @@ Review input: b8502946ee51680b6832af9b97bf2a3f4efe5f44, technical recommendation
 
 ## S02-F05
 
-- Original severity and mechanism: Medium, blocking. Acceptance tests omitted inactive identities, polluted connections and production packaging cases.
-- Correction: Expand negative cases and require real PostgreSQL state, effective grants and artifact evidence.
+- Original severity and mechanism: Medium, blocking. Acceptance tests omitted inactive identities, polluted connections and production packaging cases. Targeted AI-assisted verification also found that the revised matrix could pass if all authentication or tenant access were denied.
+- Correction: Expand negative cases and require real PostgreSQL state, effective grants and artifact evidence. Add the S02 acceptance invariant that each protected capability demonstrates authorized success alongside denial, with authoritative values and persisted or unchanged state.
 - Specification: S02_SECURITY_DESIGN.md, Revised acceptance matrix.
-- Tests: S02-01 through S02-08.
+- Tests: S02-01 requires valid session and authoritative actor, organization and role matches, plus wrong issuer, missing claims and lifetime over 600 seconds rejection. S02-02 requires successful nonrecursive bootstrap and rejection of the same session after committed membership revocation. S02-03 requires authorized reads for A and B, persisted permitted synthetic writes and unchanged state after denied writes. Existing negative cases and S02-04 through S02-08 remain required.
 - Residual risk: Test design does not establish runtime behavior.
-- Reviewer verification: Check test-to-invariant coverage and forbidden side effects.
-- Status: DESIGN CORRECTED, verification pending.
+- Reviewer verification: Verify the positive and negative assertions against S02-01 through S02-03, including actual application-role state checks and the prohibition on business operations.
+- Status: DESIGN CORRECTED for targeted F05 verification, pending independent review.
 
 ## S02-F06
 

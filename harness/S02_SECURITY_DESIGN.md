@@ -1,6 +1,6 @@
 # P01-S02 security specification
 
-**Status:** Revised proposal for independent review and founder approval. Findings F01-F05 are DESIGN CORRECTED, pending reviewer verification. Implementation is NOT authorized. Founder approved the architectural direction only. S01 application baseline 1ee71f19eef9ab45a9802812e69cc2630910ccc4 passed; closure documentation 397d075c0932dd57d1f1077f0a99c42f8380a8fd. P01 remains R4.
+**Status:** Revised proposal for independent review and founder approval. F05 acceptance coverage has been revised for targeted verification. Implementation is NOT authorized. Founder approved the architectural direction only. S01 application baseline 1ee71f19eef9ab45a9802812e69cc2630910ccc4 passed; closure documentation 397d075c0932dd57d1f1077f0a99c42f8380a8fd. P01 remains R4.
 
 ## Scope and boundaries
 
@@ -109,11 +109,13 @@ S02 credentials remain in isolated test harnesses. Do not send bearer credential
 
 All tests require actual PostgreSQL application-role behavior and state assertions where applicable. No test result is claimed yet.
 
+Security rejection tests alone cannot establish functional correctness. Each protected S02 capability must demonstrate successful authorized behavior alongside unauthorized rejection. Assert authoritative values and persisted or unchanged database state where applicable, beyond HTTP status codes. Synthetic isolation writes are test fixtures only and do not introduce business operations.
+
 | ID | Required evidence |
 |---|---|
-| S02-01 | Reject malformed, oversized, unsigned, forged, wrong-algorithm, wrong-audience, expired, future and incoherent lifetime tokens. |
-| S02-02 | Reject disabled actors, inactive organizations, revoked memberships, foreign selectors and forged authority headers. |
-| S02-03 | Reject missing, malformed, mismatched actor/organization and inactive membership contexts for SELECT and writes. Verify composite foreign keys and tenant-aware USING/WITH CHECK. |
+| S02-01 | Authenticate a valid signed session. Assert the verified actor matches the seeded actor and the selected organization and membership role match authoritative database records. Reject malformed, oversized, unsigned, forged, wrong-algorithm, wrong-audience, wrong-issuer, missing-required-claim, expired, future, incoherent lifetime and over-600-second lifetime tokens. |
+| S02-02 | Resolve the authorized organization for an active actor with active membership. Assert actor and membership bootstrap succeeds without RLS recursion. Show an initially valid session succeeds, then the same session is rejected on the next request after membership revocation commits. Reject disabled actors, inactive organizations, revoked memberships, foreign selectors and forged authority headers. |
+| S02-03 | With actual application-role PostgreSQL credentials, assert tenant A and tenant B each read their authorized synthetic records. Assert permitted synthetic writes succeed and persist the expected state within the authorized tenant. Deny cross-tenant reads and writes; verify rejected writes produce no unauthorized database changes. Deny missing, malformed, mismatched and inactive membership contexts for SELECT and writes. Verify composite foreign keys and tenant-aware USING/WITH CHECK. |
 | S02-04 | Inspect effective grants, role inheritance, ownership and FORCE flags. Deny application DDL, role escalation, policy changes and bypass. |
 | S02-05 | Contaminate a pooled physical connection with committed session settings. Verify reset or disposal after commit, rollback, cancellation, timeout and connection failure. No stale context is accepted. |
 | S02-06 | Test empty and prior migrations, controlled backfill under FORCE, failure rollback of schema/grants/policies/revision, lock contention and retry. Verify nontransactional exception recovery separately if introduced. |
