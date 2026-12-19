@@ -53,7 +53,7 @@ jobs:
             sleep 2
           done
           exit 1
-      - name: Validate S02 against restricted PostgreSQL roles
+      - name: Validate P01 foundation against restricted PostgreSQL roles
         run: python -m pytest -q
         working-directory: services/backend
       - name: Check locked dependency advisories
