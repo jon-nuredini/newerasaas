@@ -46,7 +46,7 @@ Include negative paths, denied actions, regression, concurrency/retry/recovery a
 - Existing canonical commands (discover from actual repository; list missing commands as planned):
 - Golden scenarios / holdout / adversarial coverage:
 - Prior capabilities requiring regression:
-- Independent reviewer and human approval required:
+- Independent technical reviewer and founder approval required (see GOV-001):
 - Evidence location and redaction policy:
 - Recovery procedure and unresolved blockers:
 

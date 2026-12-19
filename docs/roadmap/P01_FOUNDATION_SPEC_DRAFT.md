@@ -57,11 +57,11 @@ Apply QA-01/02/03/04/05/06/08/09/10/11/15/17/18 as applicable, E11 and desktop/e
 
 Canonical P01 commands, CI host, pinned versions and artifact locations do not exist yet: discover and document them during the authorized slice. Use isolated synthetic fixtures. Agree startup/resource, CI duration and recovery budgets from measured baseline **before readiness runs**; missing approved budgets or mandatory evidence block readiness. Record exact test commands, exit codes, counts, environments, revision, limitations and relevant artifacts using the existing validation template. Evidence paths and retention need authorization; no production data or secrets.
 
-An independent qualified reviewer, distinct from the implementer, reviews threat model, actual code, tests, database application roles, failure/recovery and evidence. Name the reviewer and access arrangements before R4 readiness. Founder or delegated human approval follows review. An implementing AI's self-review cannot substitute. Apply `validate-build` after each implementation slice; a slice pass is not a phase pass.
+An independent technical reviewer, distinct from the implementer, reviews the threat model, actual code, tests, database application roles, failure/recovery and evidence. Under GOV-001 a separate AI session may perform internal review with provenance recorded. Founder approval follows review. An implementing AI's self-review cannot substitute. Apply `validate-build` after each implementation slice; a slice pass is not a phase pass.
 
 ## 7. Demonstration and decision
 
-Launch the actual Windows shell and demonstrate two isolated workspaces, an allowed read/create, a foreign-tenant denial and separate entitlement denial. Show audit correlation and restart/error behavior. Phase acceptance requires all approved criteria, mandatory evidence, independent review and human approval; it does not authorize a new phase, commit, deployment or production rollout.
+Launch the actual Windows shell and demonstrate two isolated workspaces, an allowed read/create, a foreign-tenant denial and separate entitlement denial. Show audit correlation and restart/error behavior. Phase acceptance requires all approved criteria, mandatory evidence, independent technical review and founder approval; it does not authorize a new phase, commit, deployment or production rollout.
 
 ## 8. Decisions, prerequisites and change control
 

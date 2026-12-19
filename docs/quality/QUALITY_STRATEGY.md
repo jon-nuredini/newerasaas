@@ -27,7 +27,7 @@ For each increment:
 
 **Experiment → Candidate → Established:** experiments may fail or be discarded in isolated branches or sandboxes; candidates have explicit acceptance criteria; established capabilities have passing applicable gates and regression protection. No experiment may weaken security or operate on unauthorized production data. A change to an established contract requires an impact assessment, compatibility or migration strategy, approval, and renewed validation.
 
-The implementer (human or AI) supplies tests and evidence. The validator challenges implementation and test assumptions. For R3/R4 changes, a separate review pass must inspect the code and evidence; founder or delegated human approval is required for readiness. If no reviewer is available, record `BLOCKED`, not assumed approval. The founder owns product direction and material risk acceptance. An AI cannot grant its own authorization or waive a mandatory gate.
+The implementer (human or AI) supplies tests and evidence. The validator challenges implementation and test assumptions. For R3/R4 changes, a separate technical reviewer must inspect code and evidence. Under GOV-001 (harness/FOUNDER_APPROVALS.md), a non-participating AI session may satisfy internal review with recorded provenance, prior participation, revision and findings. Prefer diverse models or reasoning approaches where feasible. Founder approval is required for readiness; applicable external human review obligations remain in force. If no reviewer is available, record `BLOCKED`, not assumed approval. The founder owns product direction and material risk acceptance. An AI cannot grant its own authorization or waive a mandatory gate.
 
 ## 3. Risk classification
 
@@ -148,7 +148,7 @@ Use the same core with distinct synthetic reference companies: rental (assets/re
 | Material numerical errors in validated reports | Zero |
 | Applicable critical recovery scenarios | All pass |
 | Open S0/S1 defects affecting the release or shared runtime | Zero |
-| Required independent review and human approval | Recorded |
+| Required independent technical review and founder approval | Recorded |
 
 ### Initial proposed targets (not measured capabilities)
 
@@ -221,7 +221,7 @@ Before declaring a capability complete, verify:
 - [ ] Performance and cost meet the agreed budgets for this milestone.
 - [ ] Documentation matches implementation; material decisions and limitations are recorded.
 - [ ] Evidence is attached or reproducibly referenced, and no mandatory blocker remains.
-- [ ] Required independent review and human approval are recorded.
+- [ ] Required independent technical review and founder approval are recorded.
 
 Use `VALIDATION_REPORT_TEMPLATE.md`. Record revision/dirty state, exact commands, exit codes, executed test counts and relevant logs or artifact references. Protect sensitive information. Do not equate an unexecuted checklist or a successful smoke demo with comprehensive validation.
 
