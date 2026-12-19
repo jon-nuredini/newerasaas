@@ -85,3 +85,14 @@ Review input: b8502946ee51680b6832af9b97bf2a3f4efe5f44, technical recommendation
 ## Closure authority
 
 The qualified independent reviewer records verification and disposition against the revised commit. Only that review can establish VERIFIED CLOSED for design findings. Runtime evidence and founder authorization remain separate gates. No implementation approval is granted here.
+
+## Implementation remediation for R01 and R02
+
+The founder accepted the implementation-agent self-review findings against handoff d6f50c47416ebfa30c2b466a946db484ebdc2699. The assessment was not independent under GOV-001. Corrections are implemented at `4f0db5f40e2950e1ec14b03988e5f76b948b5042` and await separate review.
+
+| Finding | Related findings | Failure and correction | Evidence | Status |
+|---|---|---|---|---|
+| R01 | F02, F05 | Explicit grants and default ACLs could retain CREATE or TRUNCATE. Bootstrap and migration now check effective privileges, ownership, grant options, role membership, parameter privileges, public and default ACLs, and FORCE flags. Unsafe state fails closed. | `tests/test_s02_remediation.py` privilege drift, default ACL, ownership and migration rollback cases | IMPLEMENTED, independently unverified |
+| R02 | F04, F05 | A caught callback exception could commit the temporary owner policy and partial data. A nested transaction rolls back both on failure. The exclusive lock and outer migration transaction remain in force on success. | `tests/test_s02_remediation.py` caught Python and database errors, outer rollback; existing successful backfill test | IMPLEMENTED, independently unverified |
+
+F02, F04 and F05 require review of the corrected implementation and evidence. No finding is VERIFIED CLOSED.

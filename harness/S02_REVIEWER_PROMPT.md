@@ -27,3 +27,7 @@ Start a new AI review session that did not participate in the implementation. Re
 Inspect the actual code, migration policies and privileges, production artifact, dependency lock and CI. Reproduce S02-01 through S02-08 against the dedicated PostgreSQL environment. Challenge actor bootstrap, membership revocation, cross-tenant state, pool contamination and cancellation, migration failure and backfill, and test-auth exclusion. Check that positive assertions are mandatory and that reported evidence matches the source revision. Assess the documented replay and compromised-role limitations.
 
 Report concrete findings with severity, location, failure mechanism, reproduction and blocking status. Record the exact reviewed revision, commands and limitations. Return a technical recommendation and leave founder acceptance pending. If separation or evidence cannot be established, report the review as pending or blocked.
+
+## Targeted remediation review
+
+Review source `4f0db5f40e2950e1ec14b03988e5f76b948b5042` against `d6f50c47416ebfa30c2b466a946db484ebdc2699`. The earlier assessment was implementation-agent self-review. Check R01 effective ACLs and default privileges, including operations outside RLS, and R02 rollback when callback exceptions are caught inside the outer transaction. Inspect the new regression tests and rerun against disposable PostgreSQL 17.12 resources. Assess F02, F04 and F05 and any introduced regressions. Record separate reviewer provenance and leave founder acceptance pending.

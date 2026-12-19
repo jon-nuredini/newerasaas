@@ -51,3 +51,16 @@ The test client emits a deprecation warning. Independent security review and fou
 - **Independent technical reviewer:** PENDING. Use a separate non-participating AI session with provenance under GOV-001.
 - **Founder acceptance:** PENDING after review.
 - **Next action:** Follow the implementation handoff in S02_INDEPENDENT_REVIEW_PACKAGE.md. Preserve the branch until the required decisions are recorded.
+
+## R01 and R02 remediation
+
+- **Source revision:** `4f0db5f40e2950e1ec14b03988e5f76b948b5042`. Baseline `d6f50c47416ebfa30c2b466a946db484ebdc2699`. This is implementation-agent validation. Independent review and founder acceptance remain pending.
+- **Before:** The final remediation test file against a clean archive of the baseline produced 21 failures and 2 passes. Tests ran against disposable PostgreSQL 17.12 databases.
+- **After:** `python tools/run_local_validation.py` from `services/backend` passed 34 tests, including all existing S02 tests and 23 remediation cases. One HTTPX test-client deprecation warning remains.
+- **R01:** Effective schema, database, table, column, sequence and routine privileges, grant options, ownership and global and schema default ACLs are checked at provisioning and before and after migration. Tests reject privilege drift and unsafe defaults, confirm migration rollback, and verify legitimate writes and unchanged state after denied operations.
+- **R02:** Savepoint tests catch Python and SQL errors inside the outer transaction and confirm no temporary policy or partial data remains. Outer rollback also undoes a successful backfill. The migration role has no ordinary cross-tenant read access afterward.
+- **CI:** [Run 50494207556](https://github.com/jon-nuredini/newerasaas/actions/runs/50494207556) passed at the source revision. Linux PostgreSQL: 34 passed, advisory scan clean. Windows: native Tauri build passed, 2 passed and 32 database tests skipped by design.
+- **Other checks:** `npm run build` passed. `python -m pip_audit -r services/backend/requirements.lock --no-deps --disable-pip` reported no known vulnerabilities. CI results are recorded in the review handoff.
+- **Scope:** The existing PostgreSQL 17.9 service and persistent development data were untouched. Disposable resources are removed by the test fixture. Post-run inspection found zero temporary databases, roles or parameter ACLs for the test roles, and zero persistent S02 tables. R4 readiness remains BLOCKED pending independent review and founder acceptance.
+
+Bearer replay until expiry, in-flight authorization decisions, compromised application-role context, mutable CI action tags and unhashed dependency distributions remain documented risks. Future agent authorization and desktop credential transport require their respective gates.
