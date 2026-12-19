@@ -9,6 +9,13 @@ def locked_backfill(connection, table, operation):
         raise ValueError("A supported table and active migration transaction are required")
     if connection.execute(text("SELECT current_user")).scalar_one() != "s02_migrator":
         raise RuntimeError("Migration owner required")
+    # The savepoint includes the policy and all callback effects. A caller may
+    # catch an exception and commit the outer migration without retaining either.
+    with connection.begin_nested():
+        return _locked_backfill(connection, table, operation)
+
+
+def _locked_backfill(connection, table, operation):
     connection.execute(text(f"LOCK TABLE s02.{table} IN ACCESS EXCLUSIVE MODE"))
     def policies():
         return connection.execute(text(

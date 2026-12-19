@@ -4,6 +4,8 @@ import os
 import psycopg
 from psycopg import sql
 
+from .privileges import require_dedicated_database, verify_privileges
+
 
 def bootstrap(admin_dsn, migration_password, application_password):
     if not migration_password or not application_password:
@@ -11,6 +13,10 @@ def bootstrap(admin_dsn, migration_password, application_password):
     if migration_password == application_password:
         raise ValueError("Role passwords must differ")
     with psycopg.connect(admin_dsn) as connection:
+        require_dedicated_database(connection.execute)
+        schema_exists = connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname='s02')"
+        ).fetchone()[0]
         for role, password in (("s02_migrator", migration_password), ("s02_app", application_password)):
             existing = connection.execute(
                 "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit, rolcanlogin "
@@ -32,6 +38,17 @@ def bootstrap(admin_dsn, migration_password, application_password):
             ).fetchone()[0]:
                 raise RuntimeError("Existing role memberships require investigation")
         connection.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+        if not schema_exists:
+            owned = connection.execute(
+                "SELECT count(*) FROM pg_shdepend WHERE "
+                "dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) "
+                "AND refclassid='pg_authid'::regclass "
+                "AND refobjid=(SELECT oid FROM pg_roles WHERE rolname='s02_migrator') AND deptype='o'"
+            ).fetchone()[0]
+            if owned:
+                raise RuntimeError("S02 privilege initialization found existing migration-owned objects")
+            connection.execute("ALTER DEFAULT PRIVILEGES FOR ROLE s02_migrator "
+                               "REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC")
         connection.execute("CREATE SCHEMA IF NOT EXISTS s02 AUTHORIZATION s02_migrator")
         owner = connection.execute(
             "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 's02'"
@@ -43,6 +60,7 @@ def bootstrap(admin_dsn, migration_password, application_password):
         database = sql.Identifier(connection.info.dbname)
         connection.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(database))
         connection.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO s02_migrator, s02_app").format(database))
+        verify_privileges(connection.execute)
 
 
 if __name__ == "__main__":
