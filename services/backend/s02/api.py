@@ -26,7 +26,6 @@ class EntitlementEvaluator(Protocol):
 class RecordCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: UUID
     value: str = Field(min_length=1, max_length=200)
 
 
@@ -160,7 +159,7 @@ def install_record_routes(app: FastAPI, engine, verifier: IdentityVerifier,
                 row = connection.execute(
                     text("INSERT INTO s02.synthetic_records (id,organization_id,value) "
                          "VALUES (:id,:organization,:value) RETURNING id,value"),
-                    {"id": payload.id, "organization": authority.organization_id, "value": payload.value},
+                    {"id": uuid4(), "organization": authority.organization_id, "value": payload.value},
                 ).one()
                 return {"id": str(row.id), "value": row.value}
         except SQLAlchemyError:
