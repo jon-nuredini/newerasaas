@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
+from sqlalchemy.engine import make_url
 
 from s02.database import create_application_engine
 from s02_test_auth.app import create_test_app
@@ -137,6 +138,24 @@ def test_s03_entitlement_provider_failure_denies_without_leaking_details(s03_app
     response = client.post(url(ORG_A), headers=auth(identity), json={"value": "denied"})
     assert response.status_code == 403
     assert "sensitive entitlement backend detail" not in response.text
+    with db.connect_admin() as admin:
+        assert admin.execute("SELECT count(*) FROM s02.synthetic_records").fetchone()[0] == 2
+
+
+def test_s03_database_failure_returns_safe_creation_error(s03_app, identity):
+    _, db, entitlements, _ = s03_app
+    invalid_dsn = make_url(db.application).set(password=uuid4().hex)
+    unavailable_engine = create_application_engine(invalid_dsn)
+    try:
+        client = TestClient(create_test_app(unavailable_engine, identity, entitlements))
+        response = client.post(url(ORG_A), headers=auth(identity), json={"value": "not persisted"})
+        assert response.status_code == 503
+        assert response.json()["error"] == "service_unavailable"
+        assert response.json().keys() == {"error", "correlation_id"}
+        assert "postgresql" not in response.text
+        assert "not persisted" not in response.text
+    finally:
+        unavailable_engine.dispose()
     with db.connect_admin() as admin:
         assert admin.execute("SELECT count(*) FROM s02.synthetic_records").fetchone()[0] == 2
 
