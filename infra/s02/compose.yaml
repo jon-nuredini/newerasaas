@@ -1,0 +1,30 @@
+name: newerasaas-s02
+
+services:
+  postgres:
+    image: postgres:17.12-trixie@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    container_name: newerasaas-s02-postgres
+    environment:
+      POSTGRES_USER: s02_admin
+      POSTGRES_DB: s02_dev
+      POSTGRES_PASSWORD_FILE: /run/secrets/s02_db_password
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - s02_pgdata:/var/lib/postgresql/data
+    secrets:
+      - s02_db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U s02_admin -d s02_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  s02_pgdata:
+    name: newerasaas_s02_pgdata
+
+secrets:
+  s02_db_password:
+    file: ${S02_PASSWORD_FILE:?Run infra/s02/s02.ps1 to select the local secret file}
