@@ -36,4 +36,6 @@ The founder accepts the completed independent AI security review under GOV-001 w
 
 The independent reviewer participated in prior S02 and S03 reviews, but did not participate in S03 implementation or remediation. Exact model and session identifiers were unavailable. The reviewer reports 59 independently passed PostgreSQL 17.12 tests using restricted application credentials: 47 S02 regression tests and 12 S03 tests. The original identifier existence leakage was reproduced during the earlier independent review; the corrected identifier isolation was independently verified. CI runs `50514066429` and `50515227573` passed. This AI review is not human review, external certification or production security certification.
 
+The accepted `codex/p01-s03` branch was fast-forward integrated into `main` at `50b633dfe962b74564d279a2414629ef4d851490`. P01 overall phase acceptance remains NOT_RUN.
+
 Preserve the remaining limitations recorded in `S03_VALIDATION_REPORT.md`, including in-flight authorization changes, synthetic entitlements, future configurable authorization, production authentication, authenticated desktop transport, future AI agent execution authorization, dependency distribution hash verification, disposable review-directory cleanup and unavailable Daybreak access.

@@ -1,11 +1,11 @@
 # Build Status Ledger
 
-**Current state:** P00 passed for its documentation scope. P01-S01 passed scoped R2 validation and conditional founder acceptance. P01-S02 is accepted within its approved scope at `db2a8c35ec227a9c84c20f97f21559003300d991`, with independent review and founder acceptance recorded. P01-S03 is accepted within its approved scope after independent GOV-001 review and founder acceptance; S03-01 is VERIFIED CLOSED. P01 overall phase acceptance remains NOT_RUN.
+**Current state:** P00 passed for its documentation scope. P01-S01 passed scoped R2 validation and conditional founder acceptance. P01-S02 is accepted within its approved scope at `db2a8c35ec227a9c84c20f97f21559003300d991`, with independent review and founder acceptance recorded. P01-S03 is accepted within its approved scope after independent GOV-001 review and founder acceptance; S03-01 is VERIFIED CLOSED. S03 was fast-forward integrated into `main` at `50b633dfe962b74564d279a2414629ef4d851490`. P01 overall phase acceptance remains NOT_RUN.
 
 | Phase | Planning status | Implementation status | Phase validation | Evidence / approval |
 |---|---|---|---|---|
 | [P00](../docs/roadmap/phases/PHASE_00_GENESIS.md) | Founder-approved baseline | Preparation completed | PASS | See `harness/P00_READINESS_REPORT.md` and `harness/FOUNDER_APPROVALS.md` |
-| [P01](../docs/roadmap/phases/PHASE_01_FOUNDATION.md) | Working specification approved | S01, S02 and S03 accepted within scope; S03-01 VERIFIED CLOSED | NOT_RUN | S01 source 1ee71f19eef9ab45a9802812e69cc2630910ccc4; S02 source db2a8c35ec227a9c84c20f97f21559003300d991, handoff 12f21f8c2373242e7bc98f4675ec2e3206258035; S03 accepted source/test 6d7e8af97c3028fe0dd2b450f15eb553e03c1495, review handoff e795a6742bf58cdd663d6a2916b89f40b55136d5; [S03 validation](S03_VALIDATION_REPORT.md); P01 overall phase acceptance remains outstanding |
+| [P01](../docs/roadmap/phases/PHASE_01_FOUNDATION.md) | Working specification approved | S01, S02 and S03 accepted within scope; S03-01 VERIFIED CLOSED and integrated | NOT_RUN | S01 source 1ee71f19eef9ab45a9802812e69cc2630910ccc4; S02 source db2a8c35ec227a9c84c20f97f21559003300d991, handoff 12f21f8c2373242e7bc98f4675ec2e3206258035; S03 accepted source/test 6d7e8af97c3028fe0dd2b450f15eb553e03c1495, review handoff e795a6742bf58cdd663d6a2916b89f40b55136d5; integration point `50b633dfe962b74564d279a2414629ef4d851490`; [S03 validation](S03_VALIDATION_REPORT.md); P01 overall phase acceptance remains outstanding |
 | [P02](../docs/roadmap/phases/PHASE_02_INTELLIGENCE.md) | Proposed brief | Not started | NOT_RUN | None recorded |
 | [P03](../docs/roadmap/phases/PHASE_03_CREATION.md) | Proposed brief | Not started | NOT_RUN | None recorded |
 | [P04](../docs/roadmap/phases/PHASE_04_UNDERSTANDING.md) | Proposed brief | Not started | NOT_RUN | None recorded |
@@ -21,7 +21,7 @@
 
 ## Current next action
 
-P01-S03 is accepted and authorized for main integration. P01-S04 remains unauthorized; use the existing approved P01 specification and the founder-facing S04 orientation to request the next implementation decision. P01 overall phase acceptance remains NOT_RUN. EXP-001 active development ended; its validation remains BLOCKED. Its outstanding evidence destinations are in `docs/roadmap/EXP-001_CLOSURE_PROPOSAL.md`.
+P01-S03 is accepted and integrated into `main`. P01-S04 remains unauthorized; the next decision is whether to authorize that slice after reviewing its existing scope and the founder-facing orientation. P01 overall phase acceptance remains NOT_RUN. EXP-001 active development ended; its validation remains BLOCKED. Its outstanding evidence destinations are in `docs/roadmap/EXP-001_CLOSURE_PROPOSAL.md`.
 
 ## Decisions and change history
 
@@ -36,4 +36,4 @@ P01-S03 is accepted and authorized for main integration. P01-S04 remains unautho
 | 2026-12-19 | P01-S03 | Tenant-scoped record list/detail/create, server-side permission checks and independent mock entitlement checks implemented on `codex/p01-s03`. 57 actual PostgreSQL tests and CI passed. At that initial handoff, S03 review and founder acceptance were pending; `main` remained at accepted S02. | S03_VALIDATION_REPORT.md |
 | 2026-12-19 | P01-S03-01 | Removed client-controlled record IDs, added uniform pre-database rejection and server-generated UUIDs. Complete suite passed 58 PostgreSQL tests. At that implementation handoff, independent verification and S03 founder acceptance were pending. | S03_VALIDATION_REPORT.md |
 | 2026-12-19 | P01-S03-01 | Added safe database failure regression coverage; test-inclusive revision `6d7e8af97c3028fe0dd2b450f15eb553e03c1495` passed Windows and PostgreSQL CI run `50514066429`. Independent verification and S03 founder acceptance were pending at that handoff. | S03_VALIDATION_REPORT.md |
-| 2026-12-19 | P01-S03 | Founder accepted independent GOV-001 review and formally accepted S03. S03-01 VERIFIED CLOSED. Source/test `6d7e8af97c3028fe0dd2b450f15eb553e03c1495`; handoff `e795a6742bf58cdd663d6a2916b89f40b55136d5`. Fast-forward integration into `main` authorized; P01 phase acceptance remains NOT_RUN. | FOUNDER_APPROVALS.md and S03_VALIDATION_REPORT.md |
+| 2026-12-19 | P01-S03 | Founder accepted independent GOV-001 review and formally accepted S03. S03-01 VERIFIED CLOSED. Source/test `6d7e8af97c3028fe0dd2b450f15eb553e03c1495`; handoff `e795a6742bf58cdd663d6a2916b89f40b55136d5`. Fast-forward integrated into `main` at `50b633dfe962b74564d279a2414629ef4d851490`; P01 phase acceptance remains NOT_RUN. | FOUNDER_APPROVALS.md and S03_VALIDATION_REPORT.md |

@@ -111,4 +111,6 @@ The founder accepts the independent review under GOV-001 with technical verdict 
 
 The reviewer reports 59 independently passed PostgreSQL 17.12 tests with restricted application credentials: all 47 S02 regression tests and all 12 S03 tests. The original identifier existence leak was reproduced during the earlier independent review. The revised create contract and server-generated identifiers were independently verified. CI runs `50514066429` and `50515227573` completed successfully. S03-01 is VERIFIED CLOSED and S03 is formally accepted within its approved scope by the founder. This does not establish P01 phase acceptance or production security certification.
 
+The accepted branch was fast-forward integrated into `main` at `50b633dfe962b74564d279a2414629ef4d851490`. Post-integration CI is being run on the published main revision.
+
 Residual obligations remain as recorded in `S03_VALIDATION_REPORT.md`. Daybreak was unavailable supplementary evidence, not a passed scan. The exact previously reported disposable review directory cleanup remains a separate outstanding operational obligation.
