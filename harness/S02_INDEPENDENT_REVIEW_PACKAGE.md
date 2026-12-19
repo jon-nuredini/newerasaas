@@ -1,6 +1,6 @@
 # S02 independent security review package
 
-**Review target:** harness/S02_SECURITY_DESIGN.md. Status is proposed, awaiting a qualified independent reviewer and founder approval. No independent review has been performed.
+**Review target:** harness/S02_SECURITY_DESIGN.md. Status is revised for qualified independent reviewer verification and founder approval. The founder accepted AI-assisted technical findings as input. No qualified independent review has been performed.
 
 ## Required decisions
 
@@ -8,7 +8,7 @@
 2. Approve or reject verified membership lookup, transaction-local context, forced RLS and composite tenant constraints. Examine missing context and connection reuse. Assess the limitation that a compromised application role can set context.
 3. Approve or reject the application, migration and bootstrap role grants and ownership. Confirm tests use actual application credentials and cannot escalate.
 4. Approve or reject migration serialization, transactional failure and recovery evidence. Identify nontransactional operations requiring a separate recovery plan.
-5. Review the proposed API errors and adversarial tests S02-01 through S02-08. Record gaps, severity, disposition and evidence needed.
+5. Review the revised API errors, adversarial tests S02-01 through S02-08 and S02_FINDINGS_RESOLUTION.md. Record gaps, severity, disposition and evidence needed.
 
 ## Policy and evidence
 
@@ -33,3 +33,24 @@ PyPI metadata confirmed availability of the four candidate pins. Windows Python 
 OSV batch queries returned no listed vulnerabilities for the exact candidate direct packages, psycopg-binary 3.3.10, Mako 1.4.3, MarkupSafe 3.0.4, greenlet 3.5.6 and tzdata 2026.6. This point-in-time query does not prove absence of vulnerabilities. Review the complete resolved lock and image advisories before implementation. PostgreSQL 17.12 is a published security release. Verify image digest and advisories before any approved pull. Sources https://api.osv.dev/ and https://www.postgresql.org/docs/release/17.12/ and the PyPI links in the specification.
 
 The standalone reviewer prompt is harness/S02_REVIEWER_PROMPT.md. No qualified independent review or final founder design approval has occurred.
+
+## Remediation handoff
+
+The previous review at b8502946ee51680b6832af9b97bf2a3f4efe5f44 returned REQUIRE CHANGES. The revised specification and findings record describe design corrections only. F01-F08 remain open for reviewer verification. Review production artifact isolation, active membership policies, pool reset, migration privileges and expanded negative tests against the exact revised commit. Record a qualified reviewer disposition before founder approval. No runtime security evidence or implementation authorization exists.
+
+## Targeted remediation verification
+
+Original review baseline is b8502946ee51680b6832af9b97bf2a3f4efe5f44. The revised baseline is the commit containing this handoff and S02_FINDINGS_RESOLUTION.md. Record its exact hash when checking out the review target. Review only the corrections and related regressions, using the original baseline for comparison.
+
+| Finding | Revised specification section | Acceptance tests | Residual risk |
+|---|---|---|---|
+| F01 | Production exclusion and session limits | S02-07 | Artifact mispackaging |
+| F02 | Row security and transactions, Policy evaluation details | S02-02, S02-03, S02-04 | Mutable database context |
+| F03 | Pool lifecycle | S02-05 | Driver reset and cancellation races |
+| F04 | Schema migrations, Data migrations, Nontransactional operations | S02-06, S02-04 | Nontransactional recovery |
+| F05 | Revised acceptance matrix | S02-01 through S02-08 | Tests not yet executed |
+| F06 | Production exclusion and session limits, Policy evaluation details | S02-01, S02-02, S03 write gate | Live token replay and in-flight requests |
+| F07 | Future agent execution invariant | S03 and agent integration gates | Dispatcher bypass |
+| F08 | Credential transport gate | S02 harness only, future desktop transport gate | Local service impersonation |
+
+The qualified reviewer should independently verify each design correction, challenge the residual risks and record findings, severity, required changes and disposition. F01-F05 remain pending verification. No DESIGN CORRECTED status constitutes VERIFIED CLOSED. Runtime tests and founder authorization remain separate gates.

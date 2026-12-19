@@ -2,7 +2,7 @@
 
 You are a qualified security reviewer who did not participate in designing S02. Independently inspect the actual repository at the S02 review baseline commit. Do not assume the architecture is correct. Do not implement code, change files, or approve a deployment.
 
-Read harness/S02_SECURITY_DESIGN.md and harness/S02_INDEPENDENT_REVIEW_PACKAGE.md in full. Inspect the applicable ADRs 004, 005 and 006, the decision register, docs/architecture/CORE_CONTRACTS.md, docs/quality/QUALITY_STRATEGY.md, docs/roadmap/P01_FOUNDATION_SPEC_DRAFT.md, AGENTS.md, and the existing S01 desktop, backend, dependency locks and CI source. Confirm source revision and scope.
+Read harness/S02_SECURITY_DESIGN.md, harness/S02_INDEPENDENT_REVIEW_PACKAGE.md and harness/S02_FINDINGS_RESOLUTION.md in full. Verify each DESIGN CORRECTED finding independently against the revised commit. Do not mark findings VERIFIED CLOSED without qualified review. Inspect the applicable ADRs 004, 005 and 006, the decision register, docs/architecture/CORE_CONTRACTS.md, docs/quality/QUALITY_STRATEGY.md, docs/roadmap/P01_FOUNDATION_SPEC_DRAFT.md, AGENTS.md, and the existing S01 desktop, backend, dependency locks and CI source. Confirm source revision and scope.
 
 Challenge each of the following with concrete attack or failure scenarios.
 

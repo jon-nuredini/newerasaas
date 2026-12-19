@@ -1,0 +1,87 @@
+# S02 security findings resolution record
+
+Review input: b8502946ee51680b6832af9b97bf2a3f4efe5f44, technical recommendation REQUIRE CHANGES. Founder accepted findings as technical input. The prior AI-assisted critique does not satisfy qualified independent review. All statuses below describe design edits only. No runtime checks or reviewer closure have occurred.
+
+## S02-F01
+
+- Original severity and mechanism: High, blocking. Production could select a test verifier if configuration enables it.
+- Correction: Separate production composition and artifact allowlists exclude issuer and verifier. Reject unsafe configuration and disable protected production routes until real identity exists.
+- Specification: S02_SECURITY_DESIGN.md, Identity and session lifecycle, Production exclusion and session limits.
+- Tests: S02-07, production artifact inspection and valid test token rejection under hostile configuration.
+- Residual risk: Build or deployment mispackaging.
+- Reviewer verification: Inspect artifact boundary and negative test design.
+- Status: DESIGN CORRECTED, verification pending.
+
+## S02-F02
+
+- Original severity and mechanism: High, blocking. An organization-only RLS predicate could accept a mismatched actor and tenant.
+- Correction: Tenant policies require active actor, organization and membership as well as matching context. Use nonrecursive actor-scoped membership lookup, invoker queries, repository predicates and composite constraints.
+- Specification: S02_SECURITY_DESIGN.md, Row security and transactions, Policy evaluation details.
+- Tests: S02-02, S02-03, S02-04.
+- Residual risk: A compromised backend or SQL role can forge mutable context settings.
+- Reviewer verification: Challenge policy recursion, all operation policies, missing context and actual grants.
+- Status: DESIGN CORRECTED, verification pending.
+
+## S02-F03
+
+- Original severity and mechanism: High, blocking. Session-level settings may survive transaction-local settings and pool rollback.
+- Correction: Initialize both contexts on each transaction, reset physical connections with DISCARD ALL outside transactions, verify baseline and invalidate on uncertain cleanup.
+- Specification: S02_SECURITY_DESIGN.md, Row security and transactions, Pool lifecycle.
+- Tests: S02-05, deliberate committed contamination, cancellation, timeout and connection failure.
+- Residual risk: Driver reset behavior and cancellation races require real integration tests.
+- Reviewer verification: Inspect driver reset lifecycle, autocommit and invalidation paths.
+- Status: DESIGN CORRECTED, verification pending.
+
+## S02-F04
+
+- Original severity and mechanism: Medium, blocking. Forced RLS can prevent owner backfills, encouraging unsafe privilege changes.
+- Correction: Separate schema and data migration procedures, exclusive locked owner-only temporary policy for bounded backfills, restore policies before commit, rollback and explicit nontransactional recovery.
+- Specification: S02_SECURITY_DESIGN.md, Migrations and recovery, Schema migrations, Data migrations, Nontransactional operations.
+- Tests: S02-06, S02-04.
+- Residual risk: Destructive or nontransactional changes require separate tested recovery.
+- Reviewer verification: Check ownership, lock scope, policy restoration and revision atomicity.
+- Status: DESIGN CORRECTED, verification pending.
+
+## S02-F05
+
+- Original severity and mechanism: Medium, blocking. Acceptance tests omitted inactive identities, polluted connections and production packaging cases.
+- Correction: Expand negative cases and require real PostgreSQL state, effective grants and artifact evidence.
+- Specification: S02_SECURITY_DESIGN.md, Revised acceptance matrix.
+- Tests: S02-01 through S02-08.
+- Residual risk: Test design does not establish runtime behavior.
+- Reviewer verification: Check test-to-invariant coverage and forbidden side effects.
+- Status: DESIGN CORRECTED, verification pending.
+
+## S02-F06
+
+- Original severity and mechanism: Medium, nonblocking for isolated synthetic reads. Bearer replay and in-flight revocation can allow temporary access.
+- Correction: Bound token size and lifetime; document replay and per-request membership checks. S03 must validate execution-time revocation for sensitive writes.
+- Specification: S02_SECURITY_DESIGN.md, Production exclusion and session limits, Policy evaluation details.
+- Tests: S02-01, S02-02; S03 concurrency and revocation gate.
+- Residual risk: Live stolen tokens remain usable until expiry or key rotation.
+- Reviewer verification: Confirm lifetime rules and future write gate.
+- Status: DESIGN CORRECTED, verification pending.
+
+## S02-F07
+
+- Original severity and mechanism: Medium, nonblocking for S02. Future model arguments could override authorization.
+- Correction: Immutable trusted backend context and execution-time authorization, entitlement and domain checks are mandatory.
+- Specification: S02_SECURITY_DESIGN.md, Future agent execution invariant; docs/architecture/CORE_CONTRACTS.md, Execution invariant.
+- Tests: S03 action enforcement and later agent integration adversarial override tests.
+- Residual risk: Future tool implementations may bypass the trusted dispatcher.
+- Reviewer verification: Confirm authority cannot originate in model arguments and assign tests to the agent milestone.
+- Status: DESIGN CORRECTED, verification pending.
+
+## S02-F08
+
+- Original severity and mechanism: Low, nonblocking for isolated test use. A local listener could impersonate the backend and capture desktop bearer tokens.
+- Correction: Restrict S02 tokens to test harnesses. Require authenticated transport and endpoint identity before credential-bearing desktop integration.
+- Specification: S02_SECURITY_DESIGN.md, Credential transport gate; ADR-006.
+- Tests: S02 harness-only credential use; future desktop integration must test impersonation and endpoint authentication.
+- Residual risk: Loopback and CORS do not authenticate the service.
+- Reviewer verification: Confirm no desktop token flow in S02 and validate the future gate.
+- Status: DESIGN CORRECTED, verification pending.
+
+## Closure authority
+
+The qualified independent reviewer records verification and disposition against the revised commit. Only that review can establish VERIFIED CLOSED for design findings. Runtime evidence and founder authorization remain separate gates. No implementation approval is granted here.
