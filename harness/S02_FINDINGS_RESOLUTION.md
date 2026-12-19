@@ -96,3 +96,14 @@ The founder accepted the implementation-agent self-review findings against hando
 | R02 | F04, F05 | A caught callback exception could commit the temporary owner policy and partial data. A nested transaction rolls back both on failure. The exclusive lock and outer migration transaction remain in force on success. | `tests/test_s02_remediation.py` caught Python and database errors, outer rollback; existing successful backfill test | IMPLEMENTED, independently unverified |
 
 F02, F04 and F05 require review of the corrected implementation and evidence. No finding is VERIFIED CLOSED.
+
+## RLS policy integrity remediation
+
+The founder accepted the independent review of `4f0db5f40e2950e1ec14b03988e5f76b948b5042` and handoff `b4649f87417438df110a530f062b164142e4b60c`. The accepted review verified closure of R01, R02, F01, F03 and F04. Preserve that review evidence. F02 and F05 remain blocking pending separate verification of the correction below.
+
+| Finding | Mechanism | Correction and evidence | Status |
+|---|---|---|---|
+| F02 | An extra permissive policy or changed predicate could expose tenant rows while the previous verifier checked only privileges and RLS flags. | Revision-specific catalog comparison in `s02/policy_integrity.py` and `s02/policy_contracts/0001_security.json`; bootstrap and migrations reject drift. | IMPLEMENTED, pending independent verification |
+| F05 | Acceptance did not require rejection of actual policy definition drift. | `tests/test_s02_policy_integrity.py` challenges policy set, roles, commands, mode, predicates and residual backfill policies, including rollback and actual cross-tenant exposure on the defective baseline. | IMPLEMENTED, pending independent verification |
+
+The implementation revision is `db2a8c35ec227a9c84c20f97f21559003300d991`. These corrections have implementation-agent validation only. F06-F08 retain their documented limitations and future gates.

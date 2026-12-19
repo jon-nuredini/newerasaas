@@ -82,3 +82,11 @@ Review `4f0db5f40e2950e1ec14b03988e5f76b948b5042` against `d6f50c47416ebfa30c2b4
 Inspect `s02/privileges.py`, bootstrap, the migration lifecycle, the backfill savepoint and `tests/test_s02_remediation.py`. Reproduce explicit and default ACL drift, denied operations and preserved tenant state. Challenge caught Python and database errors, policy restoration and outer rollback. Verify the existing S02 suite and CI evidence. Record provenance, findings, exact revision and limitations. Founder acceptance remains pending.
 
 Source validation: [CI run 50494207556](https://github.com/jon-nuredini/newerasaas/actions/runs/50494207556) passed both Windows and Linux PostgreSQL jobs. The Linux job ran 34 tests. The handoff documents follow the source revision.
+
+## RLS policy integrity handoff
+
+Review source `db2a8c35ec227a9c84c20f97f21559003300d991` against `b4649f87417438df110a530f062b164142e4b60c`. The founder accepted the preceding independent review's closure of R01, R02, F01, F03 and F04. F02 and F05 remain blocking pending separate verification of this correction.
+
+Inspect the version-controlled policy contract, catalog comparison and bootstrap and migration integration. Challenge each policy attribute, all five protected tables, unknown revisions, temporary policies and transactional rollback. Reproduce the baseline exposure and corrected tests using disposable PostgreSQL 17.12 resources. Check legitimate operations and state after rejected operations. Review the validation report and CI for the exact source revision. Record reviewer provenance and prior participation under GOV-001. Founder acceptance remains pending.
+
+[CI run 50498263695](https://github.com/jon-nuredini/newerasaas/actions/runs/50498263695) passed on the source revision, including Linux PostgreSQL and Windows native checks. This is implementation-agent evidence.

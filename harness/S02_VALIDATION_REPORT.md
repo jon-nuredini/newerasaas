@@ -64,3 +64,15 @@ The test client emits a deprecation warning. Independent security review and fou
 - **Scope:** The existing PostgreSQL 17.9 service and persistent development data were untouched. Disposable resources are removed by the test fixture. Post-run inspection found zero temporary databases, roles or parameter ACLs for the test roles, and zero persistent S02 tables. R4 readiness remains BLOCKED pending independent review and founder acceptance.
 
 Bearer replay until expiry, in-flight authorization decisions, compromised application-role context, mutable CI action tags and unhashed dependency distributions remain documented risks. Future agent authorization and desktop credential transport require their respective gates.
+
+## RLS policy integrity remediation
+
+- Source `db2a8c35ec227a9c84c20f97f21559003300d991` on `codex/p01-s02`, against handoff `b4649f87417438df110a530f062b164142e4b60c`. This is implementation-agent validation.
+- The new policy tests against the defective baseline produced 13 failures. A permissive SELECT policy also exposed both synthetic tenants to the restricted application role, and the baseline migration accepted the drift.
+- `python tools/run_local_validation.py` passed 47 tests against PostgreSQL 17.12, including the existing 34 tests and 13 new cases. The suite exercises S02-01 through S02-08, actual authorized and denied operations, state, privilege drift, backfill atomicity, pool recovery and production exclusion. One existing HTTPX test-client deprecation warning remains.
+- The new tests challenge unexpected read and write policies, modified predicates, roles, commands and mode, missing policies, other protected tables and residual temporary policies. Post-migration injection rolls back the schema; a subsequent clean and repeated upgrade succeeds.
+- `npm run build` passed in `apps/desktop`. `python -m pip_audit -r services/backend/requirements.lock --no-deps --disable-pip` reported no known vulnerabilities. Distribution hashes remain absent.
+- After validation, the dedicated server reported 17.12, zero temporary test databases, zero test roles, zero test-role parameter ACLs and zero persistent S02 tables. The native PostgreSQL service remained running. No persistent development data was modified.
+- Policy contracts are version controlled and derived from the clean migration definition. Verification occurs at bootstrap and migration boundaries. Continuous policy monitoring is outside the approved scope.
+- Independent verification of F02 and F05 and founder acceptance remain pending. Infrastructure and test results do not establish P01 acceptance.
+- [CI run 50498263695](https://github.com/jon-nuredini/newerasaas/actions/runs/50498263695) passed for the source revision. Linux PostgreSQL ran 47 tests and the advisory check passed. Windows completed the native Tauri build with 2 tests passed and 45 PostgreSQL tests skipped by design.

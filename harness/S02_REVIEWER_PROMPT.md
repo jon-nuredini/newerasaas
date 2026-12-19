@@ -31,3 +31,7 @@ Report concrete findings with severity, location, failure mechanism, reproductio
 ## Targeted remediation review
 
 Review source `4f0db5f40e2950e1ec14b03988e5f76b948b5042` against `d6f50c47416ebfa30c2b466a946db484ebdc2699`. The earlier assessment was implementation-agent self-review. Check R01 effective ACLs and default privileges, including operations outside RLS, and R02 rollback when callback exceptions are caught inside the outer transaction. Inspect the new regression tests and rerun against disposable PostgreSQL 17.12 resources. Assess F02, F04 and F05 and any introduced regressions. Record separate reviewer provenance and leave founder acceptance pending.
+
+## Targeted RLS integrity verification
+
+Review source `db2a8c35ec227a9c84c20f97f21559003300d991` and its handoff against `b4649f87417438df110a530f062b164142e4b60c`. Independently challenge F02 and F05 by altering policy definitions and checking pre- and post-migration rejection, rollback and clean operation on disposable PostgreSQL 17.12. Verify the trusted contract against the migration definitions and examine all protected tables. Record provenance, evidence, findings and remaining limitations. Preserve the previously accepted review outcomes and leave founder acceptance pending.
