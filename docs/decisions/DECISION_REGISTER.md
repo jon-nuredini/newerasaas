@@ -26,6 +26,7 @@
 | D18 | Open | Independent review mechanism, CI hosting, access to actual hardware/providers, budget | P00/P01 before affected R3/R4 readiness; no implicit spending |
 | D19 | Open | Hosting, privacy and data retention/export, backups, regulatory and commercial obligations for pilot | Architecture constraints early; finalize before real data/pilot |
 | D20 | Confirmed philosophy | Ideas evolve during work; strict correctness/safety with evidence-based revision of solutions | Founder |
+| D21 | Confirmed S04 development boundary | Rust Tauri mediates only typed protected operations over fixed-origin HTTPS, pinning an ephemeral development CA and validating the backend's separate IP-scoped server leaf; synthetic test identity remains development-only and server-authoritative | Founder S04 transport directive; ADR-009 |
 
 ## ADR workflow
 Use [ADR template](ADR_TEMPLATE.md) for significant technical choices. Record status Draft/Approved/Superseded, date, owner, evidence and alternatives. Update relevant canonical docs and tests when approved. Unresolved future decisions are not blockers to unrelated work. A required immediate decision is a blocker only for the affected implementation/readiness gate. First Codex task is review, not resolution by fiat.
