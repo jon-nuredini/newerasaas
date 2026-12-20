@@ -7,8 +7,8 @@ You are a separate AI reviewer under GOV-001. Independently challenge the integr
 - Repository: `jon-nuredini/newerasaas`
 - Branch: `codex/p01-s05`
 - Accepted integrated main baseline: `9bf0aa8346546e0621805a6de31280cf71af7e11`
-- S05 evidence candidate: `332867be20b8c347bdd8af07e27fa126219d4f06`.
-- S05 CI run: `50659408880`, all jobs passed on the exact evidence candidate. Verify workflow details and ancestry before review.
+- S05 evidence candidate: `b09ec89fbdb4f739fd23bc849eebcf2dd19c3bb3`.
+- S05 CI run: `50661736967`, all jobs passed on the exact evidence candidate. Verify workflow details and ancestry before review.
 - Post-integration main CI: `50654305774`, all jobs passed on `9bf0aa8346546e0621805a6de31280cf71af7e11`.
 
 ## Context
