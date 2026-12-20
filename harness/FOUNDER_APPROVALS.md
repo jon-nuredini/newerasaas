@@ -77,4 +77,12 @@ Accepted baseline and evidence: accepted `main` baseline `de28c17184bc042c1a9815
 
 Reviewer provenance: separate AI session under GOV-001; prior participation in S02 and S03 reviews; no participation in S04 implementation; exact model build and session identifiers unavailable. The review was not human review or external certification. Independent native GUI and supervisor restart validation were not performed. The founder authorizes S05 foundation validation under the existing P01 direction, but P01 acceptance remains NOT_RUN pending complete traceable validation, required independent phase review and founder phase acceptance.
 
-\r\n
+## P01-S04 founder acceptance and integration - 2026-12-20
+
+The founder accepts the final independent GOV-001 technical verdict of APPROVE for P01-S04 and formally accepts S04 within its approved scope. The review reported zero blocking findings and zero new findings; S04-F01 is VERIFIED CLOSED. Accepted source: `21004bbdf7746fbb198eed3129de09fccc4765a4`; accepted review handoff: `e47e5af6650ed0e277a8d10b1940869247b861e0`. Exact-revision candidate CI run `50650391612` passed. The accepted branch was fast-forward integrated into `main` at `9bf0aa8346546e0621805a6de31280cf71af7e11`; post-integration CI run `50654305774` passed on that revision.
+
+Reviewer provenance: separate AI session under GOV-001; the reviewer participated in prior S02/S03 reviews, did not participate in S04 implementation, and exact model build/session identifiers were unavailable. The final reviewer independently reproduced 16 Rust tests, 14 frontend tests, the frontend production build and frontend production artifact exclusion. The 69 PostgreSQL tests passed on exact-revision CI; the reviewer independently reproduced the same backend suite against the earlier source candidate, not the final handoff. No independent native GUI or supervisor restart validation is claimed. This review is not human review, external certification or production security certification. P01 phase acceptance remains NOT_RUN.
+
+## P01-S05 foundation validation authorization - 2026-12-20
+
+Following successful S04 integration and regression validation, the founder authorized P01-S05 foundation validation under the existing approved P01 specification on `codex/p01-s05`. The authorization includes integrated traceability, runtime and persisted-state validation, performance investigation, toolchain/support evidence, scoped validation records and preparation for separate GOV-001 review. It does not authorize P02, P01 phase acceptance or production security claims. Validation status and outstanding evidence/performance gates are recorded in `P01_FOUNDATION_VALIDATION_REPORT.md`; the phase remains BLOCKED and acceptance remains NOT_RUN.

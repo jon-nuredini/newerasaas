@@ -280,4 +280,4 @@ Evidence provenance is intentionally separated. The final reviewer independently
 
 Earlier review findings and evidence remain preserved. The earlier final targeted package’s statements that S04-F01 and visual correction were pending, and its instruction not to mark S04 accepted, describe the pre-acceptance state and are superseded only by the founder acceptance recorded here and in `FOUNDER_APPROVALS.md`. P01 phase acceptance remains NOT_RUN.
 
-\r\n
+The accepted `codex/p01-s04` branch was fast-forward integrated into `main` at `9bf0aa8346546e0621805a6de31280cf71af7e11`. Post-integration CI run `50654305774` passed the Windows `checks`, Ubuntu `desktop-linux`, and restricted PostgreSQL `postgres-security` jobs on that exact main revision. P01 phase acceptance remains NOT_RUN.
