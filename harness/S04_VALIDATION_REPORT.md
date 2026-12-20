@@ -272,3 +272,12 @@ The following sections preserve the original blocked assessment and its evidence
 - **Next action:** Obtain the founder's decision on a safe development-only authenticated desktop transport. Then complete the protected two-organization workflow, run current Windows/Linux CI and remaining S04 acceptance checks, prepare a separated AI review, and request founder acceptance. Do not start P02.
 
 **This change-level report does not establish S04 acceptance, P01 phase acceptance, production security certification, or authorization to push/merge.**
+## Final founder acceptance and exact-revision evidence - 2026-12-20
+
+The founder accepts S04 within its approved scope after the final independent GOV-001 verdict **APPROVE**. The reviewer recorded zero blocking and zero new findings, and S04-F01 is VERIFIED CLOSED. Accepted source candidate: `21004bbdf7746fbb198eed3129de09fccc4765a4`. Accepted review handoff: `e47e5af6650ed0e277a8d10b1940869247b861e0`. Exact-revision CI run `50650391612` passed all three jobs: Windows `checks`, Ubuntu 24.04 `desktop-linux`, and Ubuntu 24.04 `postgres-security`.
+
+Evidence provenance is intentionally separated. The final reviewer independently reproduced 16 Rust tests, 14 frontend tests, the frontend production build, and frontend production artifact exclusion. The reviewer ran the 69-test PostgreSQL suite against the earlier source candidate, not the final handoff. The 69 PostgreSQL tests passed on exact-revision CI. CI also passed locked Rust tests, Windows native no-bundle build, artifact verification, Python tests, dependency audits and restricted-role PostgreSQL validation. This report does not claim independent native GUI or supervisor restart validation, human review, external certification, or production security readiness.
+
+Earlier review findings and evidence remain preserved. The earlier final targeted package’s statements that S04-F01 and visual correction were pending, and its instruction not to mark S04 accepted, describe the pre-acceptance state and are superseded only by the founder acceptance recorded here and in `FOUNDER_APPROVALS.md`. P01 phase acceptance remains NOT_RUN.
+
+\r\n

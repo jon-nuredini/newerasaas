@@ -1,5 +1,7 @@
 # P01-S04 Consolidated Targeted Security Verification Directive
 
+> Historical prompt notice: this directive was satisfied by the final targeted GOV-001 review, which returned APPROVE with zero blocking and zero new findings. The founder accepted S04 and marked S04-F01 VERIFIED CLOSED. The prompt is retained as historical traceability and must not be used to imply that review or acceptance is still pending.
+
 You are the separate AI reviewer under GOV-001. This is a focused verification of (A) S04-F01 certificate initialization remediation and (B) the final home-screen correction and development-only validation workspace separation. The prior independent review returned APPROVE for an earlier exact S04 candidate, with zero blocking findings and one low-severity non-blocking S04-F01. Preserve that historical verdict and its limits. It does not approve this revision. Do not repeat a general architecture review unless concrete evidence shows a material regression.
 
 ## Exact review target

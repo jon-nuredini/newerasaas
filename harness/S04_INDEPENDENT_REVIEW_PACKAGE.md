@@ -1,5 +1,7 @@
 # P01-S04 Independent Security Review Package
 
+> Historical handoff status note: the targeted review described below was completed with GOV-001 verdict APPROVE. The founder subsequently accepted S04; S04-F01 is VERIFIED CLOSED. The exact accepted review handoff is `e47e5af6650ed0e277a8d10b1940869247b861e0`, with CI run `50650391612` passing all jobs. Keep the detailed review evidence below as historical evidence, not as a current pending-review instruction. P01 phase acceptance remains NOT_RUN.
+
 ## Consolidated targeted S04 review handoff
 
 This handoff adds two focused review targets to the prior GOV-001 evidence: (A) S04-F01 certificate initialization remediation and (B) restoration of the V2 conversation-first home with development validation controls moved into a development-only Settings workspace. The earlier GOV-001 **APPROVE** verdict remains historical evidence for its exact prior candidate. It is not a verdict on this revision. Do not reopen the general architecture review unless concrete evidence demonstrates a material regression.
