@@ -23,7 +23,7 @@ from sqlalchemy import URL
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = BACKEND_ROOT.parent.parent
 DESKTOP_ROOT = REPOSITORY_ROOT / "apps" / "desktop"
-SECRET_DIRECTORY = Path(os.environ["LOCALAPPDATA"]) / "NewEraSaaS" / "S04"
+SECRET_DIRECTORY = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "NewEraSaaS" / "S04"
 DEV_SERVER = BACKEND_ROOT / "tools" / "s04_dev_server.py"
 APP_HOST = "127.0.0.1"
 APP_PORT = 5434

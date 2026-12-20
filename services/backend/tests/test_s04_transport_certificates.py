@@ -1,5 +1,10 @@
 """The ephemeral development trust anchor must issue a TLS server leaf."""
 import ipaddress
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -7,6 +12,29 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from tools.s04_dev_supervisor import create_tls_certificate
+
+
+def test_development_supervisor_imports_without_windows_environment_variables():
+    backend_root = Path(__file__).resolve().parents[1]
+    environment = os.environ.copy()
+    environment.pop("LOCALAPPDATA", None)
+    script = (
+        "import tempfile; from pathlib import Path; "
+        "from tools.s04_dev_supervisor import SECRET_DIRECTORY; "
+        "assert SECRET_DIRECTORY == Path(tempfile.gettempdir()) / 'NewEraSaaS' / 'S04'"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=backend_root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_development_tls_certificate_is_a_pinned_ca_issuing_a_server_leaf():
