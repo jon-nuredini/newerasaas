@@ -39,3 +39,15 @@ The independent reviewer participated in prior S02 and S03 reviews, but did not 
 The accepted `codex/p01-s03` branch was fast-forward integrated into `main` at `50b633dfe962b74564d279a2414629ef4d851490`. P01 overall phase acceptance remains NOT_RUN.
 
 Preserve the remaining limitations recorded in `S03_VALIDATION_REPORT.md`, including in-flight authorization changes, synthetic entitlements, future configurable authorization, production authentication, authenticated desktop transport, future AI agent execution authorization, dependency distribution hash verification, disposable review-directory cleanup and unavailable Daybreak access.
+
+## P01-S04 Visual Foundation V2 and implementation authorization - 2026-12-19
+
+The founder accepts Visual Foundation V2 as the working visual baseline, not as final visual identity approval or S04 acceptance. The founder authorizes implementation of the remaining approved P01-S04 requirements on `codex/p01-s04`, preserving accepted S01-S03 security boundaries. The scoped local V2 checkpoint is `8207e87582ba30c6b9584fd3227e7c6ca9b095c0`; it was not pushed or merged. The authorization excludes P02 and later phases, production authentication, live AI, customer data, billing and deployment. S04 and P01 acceptance remain pending.
+
+## P01-S04 trusted development transport - 2026-12-19
+
+The founder acknowledges the ADR-006 authenticated desktop transport blocker and explicitly authorizes a focused development-only transport decision and implementation without a general architecture approval cycle, provided the existing S02 and ADR-006 security contracts remain intact. The selected direction is documented in ADR-009: typed Tauri commands call a fixed HTTPS backend whose per-run certificate is supplied by the trusted local development supervisor; Rust verifies the endpoint before sending bootstrap or bearer credentials. React receives no credentials or authority over identity, membership, role, entitlements, request destination or authorization headers. Synthetic test authentication remains excluded from production. This authorization covers the remaining approved S04 workspace and reliability scope, scoped local commits, and actual validation. It does not authorize push, merge, P02, or S04/P01 acceptance.
+
+## P01-S04 transport and functional workspace implementation status - 2026-12-20
+
+The founder's scoped implementation authorization is recorded in ADR-009 commit `7cf54833b3e1a6e6679494141940a46838e97df3`. The authenticated development transport, synthetic two-organization workspace, correlation/redaction and recovery implementation is recorded in local commit `b3148303aa10740903f69ba9fc266bb6175dd8e5`. Local PostgreSQL, frontend and native tests, dependency audits, Windows native build and production artifact checks passed as detailed in `S04_VALIDATION_REPORT.md`. This records implementation evidence only. The separate GOV-001 R4 review and current Windows/Linux CI remain pending; the founder has not accepted S04. No push or merge is authorized by the recorded decision, and P01 phase acceptance remains NOT_RUN.
