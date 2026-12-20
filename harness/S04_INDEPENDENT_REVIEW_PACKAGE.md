@@ -1,0 +1,167 @@
+# P01-S04 Independent Security Review Package
+
+## Review status
+
+This is an implementation-agent handoff under GOV-001. It is not a security approval, phase acceptance, or production certification. The reviewer must be a separate AI session that did not participate in the S04 implementation or remediation.
+
+| Reference | Revision or status |
+|---|---|
+| Accepted main baseline | `de28c17184bc042c1a98159170403b0d4251de18` |
+| Candidate source branch | `codex/p01-s04` |
+| Candidate source revision | `81cbc114f267d57dd37c66aab4b592ab1dc149f2` |
+| Final review handoff revision | The published branch head containing this package and prompt; verify and record the exact head before review |
+| Current branch CI | Run `50624904696` passed on the source revision above; all Windows and Linux jobs completed successfully |
+| Founder status | Publication and CI authorized. S04 acceptance and P01 phase acceptance are not granted. |
+
+Read [the standalone reviewer prompt](S04_REVIEWER_PROMPT.md) and [the validation report](S04_VALIDATION_REPORT.md). Inspect the exact published candidate and actual source, tests, CI and runtime evidence. The package is a navigation aid, not a substitute for inspection.
+
+## Approved S04 scope and acceptance criteria
+
+The controlling P01 scope is `docs/roadmap/P01_FOUNDATION_SPEC_DRAFT.md`, especially sections 2, 3, 5, 6 and 7 and P01-AC01 through P01-AC04. The founder authorized the remaining S04 scope and the focused transport decision in ADR-009. S04 must preserve the V2 conversation-first visual direction and S01-S03 security guarantees.
+
+- **P01-AC01:** Reproducible pinned Windows foundation, actual native shell and synthetic fixtures, with current CI evidence. Record actual versions, commands, results and runner image versions.
+- **P01-AC02:** Two isolated synthetic tenants; owner, employee and denied roles; allow, deny and unknown entitlement cases; direct API and identifier tampering; membership removal; tenant mismatch; actual restricted database credentials; no leakage or unauthorized state changes.
+- **P01-AC03:** Empty and prior synthetic migration behavior, tenant constraints, application-role enforcement, failure and recovery evidence. S04 made no schema or RLS policy migration.
+- **P01-AC04:** Server-owned request/audit correlation, denied actions, seeded-secret redaction, safe desktop errors, backend interruption and recovery.
+- **S04 desktop requirements:** Authenticated development transport, actual organization-scoped reads and creates, foreign-tenant denial, separate entitlement denial, stale-response isolation, native keyboard/window behavior, bounded recovery, no live AI, no production authentication, no real customer data.
+
+The performance values in the founder directive are provisional development targets, not production guarantees. The latest instrumented window-ready sample is 21.989 seconds against the provisional 15-second target; the reviewer should treat this as a measured miss. The implementation report proposes repeated clean measurements and founder consideration of a revised development target before P01 readiness.
+
+## Scoped commits
+
+The branch retains history and is based on accepted `main`. The scoped S04 commit sequence is:
+
+1. Visual Foundation V2: `8207e87582ba30c6b9584fd3227e7c6ca9b095c0`.
+2. ADR-009 transport decision: `7cf54833b3e1a6e6679494141940a46838e97df3`.
+3. S04 transport, workspace, observability and validation implementation: `b3148303aa10740903f69ba9fc266bb6175dd8e5`.
+4. Initial S04 validation handoff: `13bca36718a5f0224acc94628016a02c6544ad02`.
+5. CI coverage, production artifact exclusion check and favicon correction: `063794be3db0749d99c3d8528ab75ba729681413`.
+6. Clean-checkout portability fixes and supervisor import regression test: `81cbc114f267d57dd37c66aab4b592ab1dc149f2`.
+7. Candidate publication evidence and review handoff: the final branch head containing this package and reviewer prompt.
+
+Only `codex/p01-s04` was pushed. `main` remains at the accepted baseline above; no merge or history rewrite was performed.
+
+## Complete changed-file inventory
+
+The candidate branch's complete scoped file inventory, including this package and the reviewer prompt, is:
+
+```text
+.github/workflows/foundation.yml
+apps/desktop/index.html
+apps/desktop/package-lock.json
+apps/desktop/package.json
+apps/desktop/public/favicon.svg
+apps/desktop/scripts/dev-s04.mjs
+apps/desktop/scripts/verify-production-artifacts.mjs
+apps/desktop/scripts/vite-dev.mjs
+apps/desktop/src-tauri/Cargo.lock
+apps/desktop/src-tauri/Cargo.toml
+apps/desktop/src-tauri/capabilities/main.json
+apps/desktop/src-tauri/gen/schemas/capabilities.json
+apps/desktop/src-tauri/icons/icon.png
+apps/desktop/src-tauri/src/health.rs
+apps/desktop/src-tauri/src/main.rs
+apps/desktop/src-tauri/src/transport.rs
+apps/desktop/src-tauri/tauri.conf.json
+apps/desktop/src/app/App.test.tsx
+apps/desktop/src/app/App.tsx
+apps/desktop/src/app/components/Composer.tsx
+apps/desktop/src/app/components/Notice.tsx
+apps/desktop/src/app/components/SettingsDialog.tsx
+apps/desktop/src/app/components/Sidebar.tsx
+apps/desktop/src/app/components/TitleBar.tsx
+apps/desktop/src/app/components/WorkspacePanel.test.tsx
+apps/desktop/src/app/components/WorkspacePanel.tsx
+apps/desktop/src/app/icons.tsx
+apps/desktop/src/app/useBackendStatus.ts
+apps/desktop/src/app/useTheme.ts
+apps/desktop/src/app/workspaceApi.ts
+apps/desktop/src/main.tsx
+apps/desktop/src/styles/app.css
+apps/desktop/src/styles/tokens.css
+apps/desktop/src/vite-env.d.ts
+apps/desktop/vite.config.ts
+apps/desktop/vitest.config.ts
+docs/decisions/ADR-009-trusted-desktop-development-transport.md
+docs/decisions/DECISION_REGISTER.md
+harness/BUILD_STATUS.md
+harness/FOUNDER_APPROVALS.md
+harness/S04_INDEPENDENT_REVIEW_PACKAGE.md
+harness/S04_REVIEWER_PROMPT.md
+harness/S04_VALIDATION_REPORT.md
+infra/s04/README.md
+infra/s04/compose.yaml
+infra/s04/s04.ps1
+services/backend/main.py
+services/backend/requirements.lock
+services/backend/requirements.txt
+services/backend/s02/api.py
+services/backend/s02_test_auth/app.py
+services/backend/s04/__init__.py
+services/backend/s04/demo_data.py
+services/backend/s04/dev_app.py
+services/backend/s04/observability.py
+services/backend/tests/test_s02_artifact.py
+services/backend/tests/test_s04_dev_transport.py
+services/backend/tests/test_s04_observability.py
+services/backend/tests/test_s04_transport_certificates.py
+services/backend/tools/build_production.py
+services/backend/tools/provision_s04_demo.py
+services/backend/tools/s04_dev_server.py
+services/backend/tools/s04_dev_supervisor.py
+```
+
+## Architecture and security evidence to inspect
+
+### ADR-009 transport and trust establishment
+
+The accepted design is a narrow native-mediated development transport:
+
+```text
+React -> typed Tauri commands -> Rust reqwest client -> fixed loopback HTTPS API -> existing server authorization -> restricted PostgreSQL application role
+```
+
+Inspect ADR-009, `services/backend/tools/s04_dev_supervisor.py`, `services/backend/tools/s04_dev_server.py`, `services/backend/s04/dev_app.py`, and `apps/desktop/src-tauri/src/transport.rs`.
+
+- The local supervisor generates an ephemeral P-256 CA key/certificate and a separately keyed non-CA IP-SAN server leaf. Both certificate lifetimes are eight hours. Only the public CA certificate reaches the native process; the CA private key remains in supervisor memory. The backend receives the leaf certificate/key through a bounded JSON message on inherited stdin.
+- The supervisor provisions a random 48-byte URL-safe bootstrap value and a random signing key for the isolated development composition. Database credentials come from ACL-restricted files under `%LOCALAPPDATA%\NewEraSaaS\S04`, not source or command arguments.
+- The backend writes leaf material to a temporary directory under its S04 secret directory, loads it into the Uvicorn SSL context, and then deletes the temporary files. It binds to `127.0.0.1:8766` with access logging disabled.
+- The native process receives the public CA certificate and bootstrap value through non-`VITE_` environment variables. Rust removes those variables on initialization. It trusts only the provided certificate, requires HTTPS and the fixed `https://127.0.0.1:8766` origin, disables proxy and redirects, limits HTTP to 1.1, and applies timeouts. Bootstrap and bearer credentials are sent only inside requests after TLS identity verification.
+- The development session route uses constant-time bootstrap comparison and a fixed synthetic actor; the bearer session lifetime is 600 seconds. Rust validates the returned lifetime and keeps the token in process memory. Organization, actor membership, role, entitlement and record authorization are re-evaluated by the backend and existing S02/S03 logic.
+- The supervisor retries backend restart at most three times with bounded delay and the same in-memory per-run keys. A whole supervisor restart creates a new trust relationship and credentials. Temporary certificate files are removed after TLS context loading; child processes are stopped and transient configuration references cleared during orderly shutdown. Memory erasure against same-user/administrator inspection is not claimed.
+- Initial trust is established by the trusted local supervisor, which launches both processes and supplies the CA pin directly. The transport does not protect against compromise of that supervisor, the current user/OS, the native process, a privileged administrator or the trusted backend. Same-user process inspection and in-memory bearer replay during the 600-second session are residual risks.
+
+The reviewer must independently determine whether this is actual endpoint authentication and credential confidentiality, rather than encrypted communication alone, and must inspect the implementation and tests for evidence of verification before any credential-bearing request.
+
+### Native IPC and production exclusion
+
+- `apps/desktop/src-tauri/src/main.rs` registers these operation-specific commands only in debug builds: `backend_status`, `workspace_context`, `list_records`, `read_record`, `create_record` and `check_optional_entitlement`. The release handler contains only `backend_health_status`. There is no generic HTTP proxy or frontend-controlled destination, arbitrary path or authorization header.
+- `apps/desktop/src-tauri/capabilities/main.json` permits only the main window's necessary close, minimize, maximize-state, drag and maximize-toggle operations. Production CSP remains restrictive; dev CSP only adds loopback Vite/HMR endpoints.
+- The production backend archive includes only `s04/observability.py`, not `s04/dev_app.py`, supervisor/server, test identity composition or development session routes. Python tests inspect the source archive. `apps/desktop/scripts/verify-production-artifacts.mjs` checks built HTML/JS/CSS and optionally the Windows release executable for listed development markers.
+- Verify compile/package configuration and built artifacts directly. Marker scans are bounded evidence and do not prove absence of every possible development capability.
+
+### Workspace, audit and redaction
+
+- The organization picker is a requested workspace context. React receives verified context and authorized records from the backend; it cannot assert identity, membership, role, entitlement or tenant authority.
+- Typed native commands accept only scoped values. The backend resolves identity and membership, checks role and synthetic entitlement, scopes operations and preserves RLS. Tests cover positive reads and creates in both tenants, direct cross-tenant access, denied entitlement and persisted state.
+- React clears organization-scoped data during selection changes and rejects stale responses. Automated frontend tests cover deferred responses; a native forced-delay smoke check is described in the validation report and should not be overstated as a full deterministic end-to-end test.
+- Server-owned correlation replaces inbound request IDs. Versioned allowlisted audit events carry operation, verified actor/organization when appropriate, outcome, reason, event ID, timestamp and correlation. Diagnostics omit request body and raw exception details. Seeded synthetic secrets exercise redaction while positive assertions retain useful safe diagnostic metadata.
+- Audit output currently goes to structured application logs. Durable retention and a tenant audit interface are deferred and not claimed.
+
+## Validation evidence
+
+The implementation report records the exact commands and results. The local latest results are 69 PostgreSQL 17.12 tests, 10 frontend tests, six Rust tests, zero npm audit findings, no known Python audit findings, a prior clean 440-dependency RustSec scan, a successful Windows release build and four-artifact production exclusion scan. PostgreSQL tests use disposable resources and restricted credentials. The one Starlette/httpx deprecation warning remains.
+
+Native smoke evidence includes authorized reads/creates in each synthetic tenant with persisted rows, foreign-tenant denial through native IPC/TLS/backend, separate entitlement denial, a backend restart recovery sample, keyboard and window resizing, WebView2 console inspection and a forced-delay organization-switch test. The exact methods and limits are in `S04_VALIDATION_REPORT.md`.
+
+### CI
+
+The first current-branch run, [50622910360](https://github.com/jon-nuredini/newerasaas/actions/runs/50622910360) on `063794be3db0749d99c3d8528ab75ba729681413`, passed Windows checks but failed Linux Rust tests because the tracked Tauri PNG was absent and failed Linux PostgreSQL test collection because the supervisor indexed `LOCALAPPDATA` at import time. The corrected candidate adds the PNG and a regression test for import without that Windows environment variable. The rerun, [50624904696](https://github.com/jon-nuredini/newerasaas/actions/runs/50624904696) on `81cbc114f267d57dd37c66aab4b592ab1dc149f2`, passed all three jobs. Windows completed frontend tests/build, npm audit, 6 Rust tests, a no-bundle native Windows build, production artifact exclusion, and 4 backend tests with 65 PostgreSQL-only cases skipped because the Windows job has no database. Linux desktop completed frontend tests/build, npm audit, 6 Rust tests, RustSec audit of 440 dependencies and artifact exclusion. The restricted PostgreSQL 17.12 job passed all 69 tests and the Python advisory check. The run used Windows Server 2025 image `windows-2025-vs2026` release `20261213.340` and Ubuntu 24.04 image release `20261129.29`, both on runner `2.338.2`. Windows cold Tauri build took 9m15s, above the provisional 4-minute target. The full Windows job took 16m49s, Linux desktop 11m01s and PostgreSQL 1m08s. The CI warning reports `actions/checkout@v4` and `actions/setup-python@v5` were forced from Node.js 20 to Node.js 24 after the Node 20 deprecation. Linux CI validates Rust and packaging inputs, not a running Linux Tauri GUI application.
+
+The Windows job covers frontend tests/build, npm audit, Rust tests, Tauri Windows no-bundle build, frontend/native exclusion scan, and backend tests. PostgreSQL CI uses the pinned PostgreSQL 17.12 container and restricted-role test suite plus Python dependency audit. Ubuntu desktop CI covers frontend tests/build, npm audit, Rust tests, RustSec audit and frontend artifact scan; it does not claim a native Linux Tauri launch. `windows-latest` is a moving runner label and the actual image version must be read from the run logs.
+
+## Required review disposition
+
+For each concrete finding, record severity, exact source location, attack or failure mechanism, reproduction evidence, impact, required correction and blocking status. Separate implementation defects from evidence gaps, documented design limits and future production obligations. Challenge positive as well as negative behavior; rejection-only tests do not establish authorized operation correctness.
+
+The reviewer must provide model/session provenance and previous participation. Exact model/session identifiers are not supplied by this package. The reviewer must not claim human certification or guaranteed security. Record the exact revision inspected, test commands and result counts, limitations, findings and explicit GOV-001 verdict. Founder acceptance remains separate.

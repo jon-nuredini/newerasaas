@@ -1,6 +1,66 @@
 # P01-S04 Change Validation Report - Functional Workspace and Reliability Foundation
 
-## Current implementation addendum - 2026-12-20
+## Candidate publication verification - 2026-12-20
+
+### Decision and scope
+
+- **Change validation:** BLOCKED for S04 completion pending separated GOV-001 R4 review and founder S04 acceptance. This candidate publication and CI do not constitute S04 or P01 acceptance, or production security certification.
+- **Accepted main baseline:** `de28c17184bc042c1a98159170403b0d4251de18`; local and remote `main` remain unchanged.
+- **Branch and source candidate:** `codex/p01-s04`; corrected source candidate `81cbc114f267d57dd37c66aab4b592ab1dc149f2`. The final review handoff revision is the branch head that publishes this updated report, package and reviewer prompt. Verify and record that exact head before review.
+- **Scoped history:** V2 checkpoint `8207e87582ba30c6b9584fd3227e7c6ca9b095c0`; ADR-009 `7cf54833b3e1a6e6679494141940a46838e97df3`; S04 implementation `b3148303aa10740903f69ba9fc266bb6175dd8e5`; initial validation handoff `13bca36718a5f0224acc94628016a02c6544ad02`; CI and artifact checks `063794be3db0749d99c3d8528ab75ba729681413`; clean-checkout portability fixes `81cbc114f267d57dd37c66aab4b592ab1dc149f2`.
+- **Architecture and boundary:** ADR-009 remains compatible with ADR-006. The native Rust layer authenticates the fixed loopback HTTPS endpoint before bootstrap or bearer credentials; typed Tauri commands expose scoped operations. No S02/S03 RLS policy, migration or authorization contract was changed. The only S02 API changes integrate correlation, audit and safe errors, including the framework validation handler supplied by S04 observability.
+- **Candidate publication:** pushed only to `origin/codex/p01-s04`. No merge or main update occurred.
+- **Separate review:** pending. This implementation session did not perform or claim the required independent GOV-001 review. A host security workbench diff-scan launch failed twice to resolve the Windows worktree; no scan result was generated. This is unavailable supplementary evidence, not a pass or a replacement review.
+
+### Local validation evidence
+
+| Area | Result | Evidence and limits |
+|---|---|---|
+| PostgreSQL integration and regression | PASS | `services/backend/.venv/Scripts/python.exe tools/run_local_validation.py`: 69 passed in 53.63 seconds against PostgreSQL 17.12. The test fixture provisions disposable databases and uses restricted roles. One Starlette/httpx deprecation warning remains. The added test launches a subprocess without `LOCALAPPDATA` to verify the supervisor can be imported by Linux CI while its runtime stays Windows-only. |
+| Frontend tests and build | PASS | `npm test`: 10 passed in 2 files. `npm run build`: TypeScript and Vite 6.4.6 passed; 1.30 seconds in the latest run. |
+| Native Rust tests and Windows build | PASS | `cargo test --locked`: 6 passed. `npm run tauri -- build --no-bundle -- --locked` completed in 27.91 seconds incremental; the existing `STATIC_VCRUNTIME` deprecation warning remains. A tracked 32x32 PNG derived from the existing Tauri icon now supports clean Linux checkout compilation. |
+| Dependency advisory checks | PASS | `npm audit --audit-level=moderate`: 0 vulnerabilities. RustSec audit previously passed on the locked 440-dependency graph after the S04 fixes. Python pip-audit reported no known vulnerabilities; its lock has no package hashes, so distribution provenance is not verified. Current GitHub Actions reruns are required below. |
+| Production artifact exclusion | PASS | `node scripts/verify-production-artifacts.mjs --native` passed across 4 artifacts: built HTML, JS, CSS and the Windows release executable. The PostgreSQL suite also exercises production backend archive exclusion. This is marker-based evidence for the listed development-only strings, not a general binary proof. |
+| YAML, whitespace and scope | PASS | Python PyYAML parsed `.github/workflows/foundation.yml`; `git diff --check` passed for staged clean-checkout fixes and the candidate. `actionlint` was unavailable locally. |
+| Credential scan | PASS | Staged and tracked candidate files had no private-key, GitHub-token, literal database-password or literal S04-bootstrap-secret matches. A broad pattern match on the workflow was only the runtime `openssl rand -hex 32` password generator; no generated value was committed. |
+
+### Native workspace and desktop evidence
+
+- `npm run dev:s04` is the active development command. Vite HMR is serving on `127.0.0.1:1420`; the local HTTPS supervisor and backend are active. Exactly one `Foundation` native window process is present, with the backend connected. HMR changes remain live.
+- The latest instrumented launch took **21.989 seconds** from the development command until a native window was visible and the backend was connected. This exceeds the founder's provisional 15-second target. The backend process-to-healthy sample was 1,362 ms; a prior native backend-restart recovery sample was 3,247 ms. The frontend build took 1.30 seconds; the latest incremental Windows native build took 26.62 seconds and an earlier cold native build took 3m17s. Each is a single-host development measurement, not a guarantee.
+- A native UI smoke check exercised both synthetic organizations. Authorized record reads and creates succeeded for Northstar Studio and Cedarline Agency, and administrator inspection confirmed the created rows under the requested authorized organization IDs. A foreign-tenant record read through the actual native IPC/TLS/backend path returned `not_found` with a server correlation ID. A separate entitlement denial returned a safe correlated error. These are synthetic development records.
+- A delayed-response smoke check blocked membership reads while switching organizations and then released the lock. The final view contained only the currently selected organization's records. This was a manual forced-delay smoke check; the frontend suite also has automated stale-response and cancellation coverage.
+- Keyboard smoke check: Tab exposed the skip-to-workspace focus target, Enter activated it, and Escape dismissed Settings with focus restored to its trigger. Native window resize and maximize/restore were exercised. WebView2 console inspection after the favicon correction showed the Vite connection and informational React DevTools notice, with no application error or favicon 404.
+- Persistent development data was preserved. S02 PostgreSQL 17.12 remains healthy on loopback port 5433; the isolated S04 PostgreSQL 17.12 container is healthy on 127.0.0.1:5434. The existing Windows PostgreSQL 17.9 service remains running.
+
+### Current CI and support matrix
+
+| Workflow | Tested revision | Result | Coverage |
+|---|---|---|---|
+| Foundation checks, run `50624904696` | `81cbc114f267d57dd37c66aab4b592ab1dc149f2` | PASS, all 3 jobs | Windows `checks` passed in 16m49s; Ubuntu 24.04 `desktop-linux` passed in 11m01s; Ubuntu 24.04 `postgres-security` passed in 1m08s. Windows: frontend tests/build, npm audit, 6 Rust tests, clean no-bundle Tauri build, 4-artifact exclusion check, then 4 backend tests passed and 65 PostgreSQL-only tests skipped without a local database. Linux desktop: frontend tests/build, npm audit, 6 Rust tests, cargo-audit against 440 dependencies, 3-artifact exclusion check. PostgreSQL CI: 69 passed against restricted PostgreSQL 17.12 credentials and Python advisory check passed. |
+
+The earlier run `50622910360` on `063794be3db0749d99c3d8528ab75ba729681413` failed in two clean-checkout paths. Linux PostgreSQL test collection failed because `s04_dev_supervisor.py` required the Windows-only `LOCALAPPDATA` variable at import time. Linux Rust tests failed because Tauri could not find the expected `apps/desktop/src-tauri/icons/icon.png`. Windows `checks` passed. The corrected revision adds a safe temp-directory import fallback, a regression test with `LOCALAPPDATA` removed, and the PNG derived from the existing ICO. The Windows-only supervisor entry point still rejects non-Windows runtime execution.
+
+The run used Windows Server 2025 image `windows-2025-vs2026` from runner image release `20261213.340` and Ubuntu `ubuntu-24.04` image release `20261129.29`; all jobs used GitHub runner `2.338.2`. The workflow pins Node.js 24.13.1 and Python 3.13.12; `rustup show active-toolchain` installed the locked Rust 1.93.1 toolchain on each fresh runner. The Windows cold no-bundle Tauri build took 9m15s. This exceeds the provisional 4-minute cold native build target. Combined with the measured 21.989-second local startup against the provisional 15-second target, these are documented development target misses for founder consideration; neither threshold is silently changed. CI emitted the existing Node.js 20 deprecation warning for `actions/checkout@v4` and `actions/setup-python@v5`, which GitHub forced to run on Node.js 24.
+
+CI is configured for `windows-latest` plus Ubuntu 24.04. `windows-latest` is a moving label; record the actual runner image version from run logs. The Ubuntu jobs cover Linux PostgreSQL, frontend, Rust tests and RustSec. They do not claim an installed Linux Tauri application launch. The Windows job covers frontend tests/build, npm audit, Rust tests, Windows Tauri build, frontend/native artifact exclusion and backend tests. The PostgreSQL job exercises the restricted-role suite and Python advisory scan.
+
+### Acceptance and remaining actions
+
+| Approved criterion | Current evidence | Status |
+|---|---|---|
+| P01-AC01: reproducible Windows foundation, native shell and current CI | Actual local native app and pinned toolchains; clean-checkout Windows/Linux workflow run `50624904696` passed on the published candidate | PASS for tested candidate scope; final S04 and P01 acceptance remain pending |
+| P01-AC02: two-tenant role, entitlement and isolation matrix | Actual restricted-role PostgreSQL suite, native reads/creates in both synthetic tenants, foreign-tenant denial and separate entitlement denial | PASS for the tested S04 paths; independent review remains pending |
+| P01-AC03: schema migrations, tenant constraints and failure/recovery | Existing PostgreSQL 17.12 migration and S02/S03 regression suite passes; S04 made no schema or policy migration | PASS for preserved baseline tests; no S04 schema change was required |
+| P01-AC04: correlation, safe audit, redaction, desktop error and recovery | PostgreSQL observability tests, synthetic-secret checks, native correlated errors and backend restart smoke check | PASS for tested boundaries; audit output is not durably retained |
+
+The current native startup sample misses the provisional 15-second target. A single sample does not justify silently changing that target. For future founder consideration, collect repeated clean launches and evaluate a provisional <=25-second development target; final P01 budget approval remains a founder decision before readiness validation.
+
+Residual obligations include bearer replay during the short session lifetime, in-flight authorization changes after the final check, local administrator/same-user/OS/native-process compromise, trusted backend compromise, dependency distribution hash verification, future production identity and transport, durable audit retention, future agent authorization and CI action references pinned by tags. Synthetic entitlement evaluation remains distinct from production subscriptions. These are not claims of production security readiness.
+
+**Current verdict: BLOCKED** pending completed current-revision CI, a separate non-participating GOV-001 AI security review of the exact published revision, and founder S04 acceptance. P01 phase acceptance remains `NOT_RUN`.
+
+## Pre-publication implementation snapshot - 2026-12-20 (superseded)
 
 ### Decision
 
@@ -73,7 +133,7 @@ The first `cargo audit` reported 19 vulnerability records and one unsoundness wa
 - Existing workflow configuration references floating `windows-latest` and Ubuntu 24.04; current runner image versions and durations are unavailable because this branch was not published. Linux build/test evidence is not available.
 - **Remaining blocking evidence:** separated GOV-001 R4 technical review of this revision, current Windows and Linux CI, and founder S04 acceptance. The implementer did not independently approve the implementation. This report does not claim P01 acceptance or production security readiness.
 - **Residual obligations:** bearer replay within session lifetime; in-flight authorization changes; compromised application-role/host trust boundaries; dependency distribution hash verification; production authentication/session/transport; durable audit retention; authenticated desktop transport for any future production backend; future AI-agent execution authorization; and dependency/Windows runner drift remain tracked. No new S04 architecture blocker was established in the executed tests.
-- **Current next action:** prepare this local implementation and evidence for a separated GOV-001 reviewer. Do not push or merge without the next founder authorization. At final inspection the native application and Vite HMR were running, with Northstar Studio selected and the backend connected. The founder requested PC shutdown after this work, so this ephemeral development state will end when shutdown begins. No P02 or S04/P01 acceptance is authorized.
+- **Historical next action at that earlier snapshot:** prepare the local implementation for a separated GOV-001 reviewer; publication was not authorized at that point. A later founder directive authorized publication and explicitly required the native app and HMR to remain running. The current runtime state and publication status are recorded at the top of this report. No P02 or S04/P01 acceptance is authorized.
 
 ## Historical validation snapshot - 2026-12-19
 
