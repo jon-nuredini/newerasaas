@@ -1,6 +1,41 @@
 # P01-S04 Independent Security Review Package
 
-## Targeted S04-F01 follow-up handoff
+## Consolidated targeted S04 review handoff
+
+This handoff adds two focused review targets to the prior GOV-001 evidence: (A) S04-F01 certificate initialization remediation and (B) restoration of the V2 conversation-first home with development validation controls moved into a development-only Settings workspace. The earlier GOV-001 **APPROVE** verdict remains historical evidence for its exact prior candidate. It is not a verdict on this revision. Do not reopen the general architecture review unless concrete evidence demonstrates a material regression.
+
+| Reference | Revision or status |
+|---|---|
+| Accepted `main` baseline | `de28c17184bc042c1a98159170403b0d4251de18` |
+| Previous published baseline | `980bcadf086bae2e5f9ec681236e6f30ff537819` |
+| Certificate correction | `ceee611325d5e8209a9530812bee6efdf0f32923` |
+| Final visual/source correction | `21004bbdf7746fbb198eed3129de09fccc4765a4` |
+| Final review handoff | The published branch head containing this package and prompt; verify its exact hash and ancestry before review |
+| Current CI | Check the Foundation workflow triggered by the final handoff push and confirm it tested the exact branch head |
+| Finding status | S04-F01 and this visual correction are implemented and locally tested, pending targeted independent verification. Neither is marked `VERIFIED CLOSED` |
+| Acceptance status | S04 and P01 remain unaccepted; production security certification is not claimed |
+
+### A. S04-F01 certificate initialization
+
+Inspect the original malformed non-PEM initialization failure and the correction in `apps/desktop/src-tauri/src/transport.rs`, its focused Rust tests and the relevant pinned dependency entries. Verify valid ADR-009 trust-root initialization, rejection of empty/malformed/invalid certificate material, safe initialization errors, and trusted endpoint communication. Confirm untrusted endpoints are rejected before bootstrap or bearer credentials are transmitted, and verify no unrelated source or security controls changed. Preserve the exact prior finding severity and the distinction between source tests, CI and independent evidence.
+
+### B. Conversation home and dev-only validation workspace
+
+Inspect `apps/desktop/src/app/App.tsx`, `SettingsDialog.tsx`, `DevelopmentWorkspaceDialog.tsx`, `WorkspacePanel.tsx`, `App.test.tsx`, `styles/app.css`, and `scripts/verify-production-artifacts.mjs` at the exact published revision. Confirm the home contains the integrated title bar, collapsible sidebar, organization switcher, centered greeting and composer, without workspace headings, records, IDs, role labels, entitlement controls or create controls. Confirm the V2 centered layout is restored and remains the primary home composition.
+
+Verify the validation workspace is reachable through Settings only in the authorized development composition, that production artifacts exclude its entry point and controls, and that closing it returns to the unchanged home. Challenge organization switching and stale response isolation. Require positive authorized reads and creates and the separate entitlement denial through the relocated interface, alongside negative tenant isolation cases. Confirm the frontend only requests organization context and remains non-authoritative for identity, role, entitlement and tenant access. Inspect real request/response and persisted state where available; do not infer security from presentation or response codes alone.
+
+### Existing evidence and limitations
+
+- Local evidence on source commit `21004bbdf7746fbb198eed3129de09fccc4765a4`: 69 restricted-role PostgreSQL 17.12 tests, 14 frontend tests, 16 Rust tests, frontend production build, Windows no-bundle native build, four-artifact exclusion scan, and npm advisory scan with zero findings. The PostgreSQL run emitted one existing Starlette/httpx deprecation warning; the native build emitted the existing `STATIC_VCRUNTIME` deprecation warning.
+- The production scan is marker-based and checks listed development strings; it is not a general binary proof. No dependencies or backend source changed in the visual correction.
+- Vite returned HTTP 200 at `127.0.0.1:1420`. One native process/window was present, but the computer-control surface reported it minimized and did not expose its UI tree. This implementation session therefore has no new manual visual confirmation of the final screen, theme rendering or native sidebar interaction.
+- Prior reviewer provenance remains: a separate AI session under GOV-001, prior S02/S03 review participation, no participation in S04 implementation or remediation, and unavailable exact model/session identifiers. The earlier review did not include independent supervisor restart or native desktop runtime validation. Keep all evidence sources separate.
+- Preserve performance misses, production obligations, dependency distribution integrity, outstanding disposable review-directory cleanup, unavailable supplementary scan evidence and other residual risks recorded in `S04_VALIDATION_REPORT.md`.
+
+The separate reviewer must inspect the exact published source and handoff commits, check ancestry and CI, and return an explicit GOV-001 verdict with findings, severity, source locations, reproduction evidence, impact, correction and blocking status. Do not mark S04-F01 `VERIFIED CLOSED`, accept S04/P01, or claim production security readiness.
+
+## Historical targeted S04-F01 follow-up handoff
 
 The prior separated GOV-001 review returned **APPROVE** for the implementation source `81cbc114f267d57dd37c66aab4b592ab1dc149f2` and handoff `c329cd80aef085e4cb7cb43e20e8dbbf62eabe65`, with zero blocking findings and one low-severity, non-blocking finding, S04-F01. The founder authorized only the narrow pin-initialization correction. Do not repeat the general architecture review unless concrete evidence shows a regression.
 
@@ -29,7 +64,7 @@ The corrected local suites report 16 Rust, 10 frontend and 69 restricted Postgre
 
 ### Preserved visual and operational notes
 
-- The synthetic workspace controls still appear under the composer; Settings exposes appearance only. This discrepancy was observed in the actual native window and intentionally remains unchanged because the authorized source scope is certificate validation.
+- Historical observation, superseded by the consolidated correction above: the earlier candidate showed synthetic workspace controls under the composer and exposed appearance only in Settings. The visual correction is now implemented in source commit `21004bbdf7746fbb198eed3129de09fccc4765a4`; independent verification remains pending.
 - Carry the existing performance misses into S05 unchanged: native startup 21.989 seconds versus provisional 15 seconds; cold Windows CI native builds 9m15s and 11m20s versus provisional 4 minutes.
 - The disposable review directory cleanup remains outstanding. Its `source\apps\desktop\node_modules` junction points to the workspace dependency tree. Remove only the exact junction first, without recursion, and remove the temporary root only after verifying no reparse points remain and after separate authorization.
 

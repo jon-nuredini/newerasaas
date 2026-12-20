@@ -1,6 +1,6 @@
-# P01-S04 Targeted S04-F01 Verification Directive
+# P01-S04 Consolidated Targeted Security Verification Directive
 
-You are the separate AI reviewer under GOV-001 for the narrow certificate-pin correction. The previous independent review returned APPROVE for the S04 implementation with zero blocking findings and one low-severity, non-blocking S04-F01. The founder authorized the focused correction. Do not repeat the general architecture review or reopen prior findings unless you identify concrete evidence of a material regression.
+You are the separate AI reviewer under GOV-001. This is a focused verification of (A) S04-F01 certificate initialization remediation and (B) the final home-screen correction and development-only validation workspace separation. The prior independent review returned APPROVE for an earlier exact S04 candidate, with zero blocking findings and one low-severity non-blocking S04-F01. Preserve that historical verdict and its limits. It does not approve this revision. Do not repeat a general architecture review unless concrete evidence shows a material regression.
 
 ## Exact review target
 
@@ -9,13 +9,15 @@ You are the separate AI reviewer under GOV-001 for the narrow certificate-pin co
 - Accepted `main`: `de28c17184bc042c1a98159170403b0d4251de18`
 - Prior reviewed source: `81cbc114f267d57dd37c66aab4b592ab1dc149f2`
 - Prior review handoff: `c329cd80aef085e4cb7cb43e20e8dbbf62eabe65`
-- Corrected source candidate: `ceee611325d5e8209a9530812bee6efdf0f32923`
-- Current-revision CI: run `50638451900` passed all three jobs against the corrected source revision. Windows `checks` job `156252913060`, Ubuntu 24.04 `desktop-linux` job `156252912729`, and Ubuntu 24.04 `postgres-security` job `156252913177` all concluded success. The Linux desktop runner version was `2.338.2`. The Windows job's actual resolved image revision was unavailable in readable logs; do not infer it from the `windows-latest` label.
-- Final handoff: verify and record the remote branch head containing this directive and review package.
+- Previous published baseline: `980bcadf086bae2e5f9ec681236e6f30ff537819`
+- Certificate correction source: `ceee611325d5e8209a9530812bee6efdf0f32923`
+- Final visual/source correction: `21004bbdf7746fbb198eed3129de09fccc4765a4`
+- Final review handoff: verify the exact published branch HEAD containing this prompt and review package; inspect the actual commit and ancestry rather than relying on this text.
+- CI: identify the completed Foundation workflow triggered by the final handoff push and verify it tested that exact revision. Do not infer a pass from the local report.
 
-Verify ancestry, branch and remote state. Inspect the exact three-file correction commit and its full diff. The intended source inventory is `apps/desktop/src-tauri/src/transport.rs`, `apps/desktop/src-tauri/Cargo.toml` and `apps/desktop/src-tauri/Cargo.lock`.
+Verify repository state, branch and remote. Inspect the complete diff from the previous published baseline through the final source candidate. The visual correction inventory is `apps/desktop/src/app/App.tsx`, `apps/desktop/src/app/App.test.tsx`, `apps/desktop/src/app/components/SettingsDialog.tsx`, `apps/desktop/src/app/components/DevelopmentWorkspaceDialog.tsx`, `apps/desktop/src/styles/app.css` and `apps/desktop/scripts/verify-production-artifacts.mjs`. Confirm that no backend, Rust transport, migration, Tauri capability, CSP or dependency changes are included in this correction.
 
-## S04-F01 to verify
+## A. S04-F01 to verify
 
 The original failure mechanism was malformed non-PEM input accepted during `Transport::from_environment()` initialization. The earlier reviewer established that later TLS verification rejected communication before bootstrap or bearer credentials were sent.
 
@@ -29,13 +31,28 @@ Inspect the correction and tests for:
 - Preservation of fixed endpoint identity verification, TLS checks, redirects/proxy behavior, credential lifecycle, production exclusion, and all unrelated accepted security controls.
 - Absence of unrelated source changes or weakened assertions.
 
-Reproduce any material discrepancy against the prior reviewed source where practical. Inspect executable assertions and actual test/CI evidence rather than relying on the implementation report. The final local results reported are 16 Rust tests, 10 frontend tests and 69 restricted PostgreSQL tests; CI run `50638451900` passed the corresponding Windows/Linux/PostgreSQL validation jobs. The prior independent counts were 6 Rust, 10 frontend and 69 PostgreSQL. Keep those evidence sources distinct.
+Reproduce any material discrepancy against the prior reviewed source where practical. Inspect executable assertions and actual test/CI evidence rather than relying on the implementation report. For the certificate-only correction, the reported local results were 16 Rust, 10 frontend and 69 restricted PostgreSQL tests; CI run `50638451900` passed its Windows/Linux/PostgreSQL jobs. After the visual correction, the implementation-session local results were 16 Rust, 14 frontend and 69 PostgreSQL tests. The prior independent counts were 6 Rust, 10 frontend and 69 PostgreSQL. Keep these evidence sources distinct.
+
+## B. Final visual correction and workspace separation to verify
+
+Inspect the actual production and development builds, source, tests and route composition. Verify that:
+
+- The home retains the integrated title bar, collapsible sidebar, functional organization switcher, centered greeting and compact composer.
+- Organization workspace heading, recent work, synthetic record listings/IDs, role badge, entitlement controls, create form, separators and explanatory labels are absent from the home.
+- The V2 central positioning is restored and does not rely on the removed functional layout override.
+- The development validation workspace is reached through Settings in the development composition and closing it returns to the conversation-first home.
+- The production build excludes the validation controls and route, backed by the actual artifact output and its scan limitations. A runtime preference or CSS hiding alone is insufficient.
+- The workspace still provides authoritative context/role display from backend responses, tenant-scoped reads, authorized creates and distinct entitlement denial. Organization selection remains a request only.
+- Authorized organization switching, frontend state reset/isolation and stale response rejection remain intact; foreign-tenant and denied operations remain blocked.
+- Error correlation and safe messages are preserved. No credentials, signing material, identity authority or arbitrary destination is exposed to React.
+
+Inspect whether tests could pass with a reject-all or deny-all implementation. Require positive read/create evidence alongside negative isolation and entitlement cases, and inspect persisted state or runtime evidence where available. The current local frontend tests use an IPC test double; do not represent those assertions as native transport runtime proof. The current artifact scan is marker-based, not a general binary proof.
 
 ## Required outcome
 
-Disclose your model/build if available, session provenance, previous participation and evidence limitations. Prior S02/S03 review participation and unavailable model/session identifiers must be stated accurately; do not claim human review or certification. Confirm the exact source and handoff revisions and current CI outcome.
+Disclose your model/build if available, session provenance, previous participation and evidence limitations. Prior S02/S03 review participation and unavailable model/session identifiers must be stated accurately; do not claim human review or certification. Confirm the exact source and handoff revisions and current CI outcome. Keep independent evidence distinct from implementation-session reports.
 
-Return: S04-F01 disposition, exact affected source/tests, reproduction evidence, whether the correction is independently adequate, any concrete regression, and an explicit GOV-001 technical verdict. If adequate, recommend closure to the founder but do not claim founder acceptance. Do not mark S04-F01 `VERIFIED CLOSED` in repository records. S04 and P01 remain unaccepted.
+Return: S04-F01 disposition; assessment of the visual correction and production boundary; exact source/tests; reproduction evidence; regressions; remaining blockers; and an explicit GOV-001 technical verdict. Give a separate finding disposition for each concrete issue. Do not mark S04-F01 `VERIFIED CLOSED` in repository records. Do not accept S04 or P01, claim human certification or production security readiness, or authorize S05/P02.
 
 The broad prompt from the earlier full S04 review is preserved below for historical reference only. It does not expand this focused follow-up assignment.
 

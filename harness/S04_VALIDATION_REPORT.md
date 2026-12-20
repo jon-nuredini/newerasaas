@@ -1,5 +1,20 @@
 # P01-S04 Change Validation Report - Functional Workspace and Reliability Foundation
 
+## Final visual correction and local validation - 2026-12-20
+
+- **Published source candidate:** `21004bbdf7746fbb198eed3129de09fccc4765a4` on `codex/p01-s04`. The accepted `main` baseline remains `de28c17184bc042c1a98159170403b0d4251de18`.
+- **Visual correction:** restored the V2 `home-composition` layout with its centered greeting and compact composer. Removed the synthetic workspace panel from the home screen. The development-only validation route is accessible through Settings in the development composition and is a separate dialog component. Closing it returns to the conversation home.
+- **Security boundary:** organization, identity, membership, role, entitlement and tenant authority remain backend-owned. The existing `WorkspacePanel` operations and stale-response guards are reused. No backend, Rust transport, Tauri capability, CSP or dependency files changed. The production artifact check now also rejects the validation workspace labels.
+- **PostgreSQL 17.12:** PASS, 69 tests in 56.22 seconds using the repository validation workflow and restricted roles; one existing Starlette/httpx deprecation warning.
+- **Frontend:** PASS, 14 tests in two files. Added coverage for the clean home, dev Settings entry, production composition hiding, workspace read/create/entitlement denial, organization selection, state isolation and stale response rejection.
+- **Native Rust:** PASS, 16 tests. No Rust files changed; this preserves the certificate initialization regression tests.
+- **Build and artifacts:** PASS, `npm run build`; `npm run tauri -- build --no-bundle -- --locked` built the Windows release executable in 24.83 seconds. `node scripts/verify-production-artifacts.mjs --native` passed for four artifacts. This is marker-based evidence for the listed development-only strings, not proof of absence of every possible development capability.
+- **Dependency advisory:** PASS, `npm audit --audit-level=moderate` reported zero vulnerabilities. No dependency changes were made.
+- **Whitespace and credentials:** PASS, `git diff --check` and staged credential-pattern scan; the staged source inventory was exactly six desktop files.
+- **Live services:** Vite returned HTTP 200 from `127.0.0.1:1420`, and one native `Foundation` process/window was present. The computer-control surface reported the window minimized and did not expose its UI tree, so this session could not verify the visible final screen, theme rendering or manual sidebar interaction. Do not treat the process inventory as visual runtime validation. Native process and HMR remain running.
+- **Review state:** S04-F01 and the final home correction are implemented and locally validated, pending targeted GOV-001 independent verification. Prior GOV-001 APPROVE for the earlier candidate is preserved and is not being represented as approval of this revision. S04 and P01 remain unaccepted.
+- **Current CI:** the source commit triggers the Foundation workflow. Verify the completed workflow for the final published handoff revision before reporting current-revision CI PASS.
+
 ## Final remediation addendum - 2026-12-20
 
 ### Independent review of the prior candidate
