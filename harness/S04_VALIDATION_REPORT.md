@@ -1,6 +1,43 @@
 # P01-S04 Change Validation Report - Functional Workspace and Reliability Foundation
 
-## Candidate publication verification - 2026-12-20
+## Final remediation addendum - 2026-12-20
+
+### Independent review of the prior candidate
+
+- The separate GOV-001 reviewer returned **APPROVE** for source `81cbc114f267d57dd37c66aab4b592ab1dc149f2`, handoff `c329cd80aef085e4cb7cb43e20e8dbbf62eabe65`: zero blocking findings and one low-severity, non-blocking finding, S04-F01.
+- S04-F01 mechanism: malformed non-PEM certificate input could pass transport initialization through `reqwest::Certificate::from_pem`. The reviewer confirmed that later TLS verification rejected communication before bootstrap or bearer credentials were sent.
+- Independent evidence was 69 PostgreSQL tests, 10 frontend tests, 6 Rust tests, and verified production artifact exclusion. The reviewer did not independently restart the supervisor or validate the native desktop at runtime.
+- Reviewer provenance: a separate AI reviewer under GOV-001, with previous S02/S03 review participation and no participation in S04 implementation or remediation. Exact model build and session identifiers were unavailable. This is AI technical review, not human review or certification.
+
+### S04-F01 correction
+
+- Correction commit: `ceee611325d5e8209a9530812bee6efdf0f32923` on `codex/p01-s04`; `main` remains `de28c17184bc042c1a98159170403b0d4251de18`.
+- Transport initialization now accepts exactly one bounded PEM `CERTIFICATE` containing a currently valid, self-signed P-256 trust root with critical `CA=true`, path length zero, and exact critical `keyCertSign` plus `cRLSign` usage. It verifies the self-signature, rejects unknown critical extensions, overlong validity, extra PEM material and malformed DER, then gives the validated DER to reqwest. Failures return only `backend_unavailable` and a generic diagnostic.
+- The regression test failed against the reviewed implementation: malformed text returned a successful `Transport::from_environment()` result. After correction, all 16 Rust tests pass, including the original regression, valid initialization, empty input, invalid DER, non-CA, path-length, key-usage, curve, expiry and multi-certificate cases. The trusted endpoint test now uses the validated initialization path; existing untrusted endpoint tests still verify that no application credential is sent before TLS verification.
+- `x509-parser` is pinned at `=0.18.1` with signature-verification support. It already existed in `Cargo.lock`; the lockfile adds it to the direct application dependency graph without changing package versions. `base64 =0.23.1` and `time =0.3.55` are exact test-only pins already present in the lockfile for synthetic certificate construction. No S02/S03 security code, Tauri capability, CSP, or frontend source changed.
+
+### Implementation-session validation
+
+| Area | Result | Evidence and limits |
+|---|---|---|
+| PostgreSQL 17.12 suite | PASS | `services/backend/.venv/Scripts/python.exe tools/run_local_validation.py`: 69 passed against the dedicated local S02 cluster with restricted roles. One existing Starlette/httpx deprecation warning. |
+| Frontend tests and production build | PASS | `npm test`: 10 passed. `npm run build`: TypeScript and Vite 6.4.6 passed. |
+| Native Rust tests | PASS | `cargo test --locked`: 16 passed, including 10 focused certificate regression cases. |
+| Windows native build | PASS | `npm run tauri -- build --no-bundle -- --locked` completed; final incremental release rebuild took 14.09 seconds. Existing `STATIC_VCRUNTIME` deprecation warning remains. |
+| Advisory checks | PASS | `npm audit --audit-level=moderate`: zero vulnerabilities. GitHub Actions Linux installed pinned `cargo-audit` 0.23.0 and completed `cargo audit` successfully. The PostgreSQL-security CI job completed its locked Python dependency advisory check. |
+| Production artifact exclusion | PASS | `node scripts/verify-production-artifacts.mjs --native` passed for four artifacts after the final source rebuild. This remains marker-based evidence for the listed development-only strings, not a general binary proof. |
+| Formatting, scope and credential checks | PASS | `rustup run stable rustfmt --edition 2021 --check src/transport.rs` and `git diff --check` passed. Pre-commit inventory was exactly `Cargo.lock`, `Cargo.toml`, and `transport.rs`; private-key, GitHub-token and credentialed-DSN scans found no matches. |
+| Native development runtime | PASS, implementation-session evidence | `npm run dev:s04` started the supervisor and Vite HMR; the real generated pin initialized successfully, one `Foundation` window was visible, and backend status was connected. This does not replace the independent reviewer's explicitly unavailable native runtime or supervisor-restart validation. |
+
+### CI and outstanding obligations
+
+- Current-revision Foundation checks run `50638451900` completed **success** against `ceee611325d5e8209a9530812bee6efdf0f32923`. All three jobs passed: `checks` on the `windows-latest` runner label, `desktop-linux` on Ubuntu 24.04, and `postgres-security` on Ubuntu 24.04. The Windows job passed frontend tests/build, npm advisory check, locked Rust tests, native no-bundle build, production artifact verification and Python install/pytest. The Linux desktop job passed frontend tests/build, npm and Rust advisory checks, 16 Rust tests and production artifact exclusion. The PostgreSQL-security job passed isolated database setup, restricted-role validation and dependency advisory checks. Linux runner version observed in the job log was `2.338.2`; the underlying Windows image revision was not available in readable job logs, so it is not inferred from the floating label. GitHub job IDs are `156252913060` (Windows), `156252912729` (Linux) and `156252913177` (PostgreSQL).
+- The live visual inspection confirmed a pre-existing discrepancy: development synthetic workspace controls remain under the conversation composer, while Settings contains appearance controls only. No UI source was changed because this directive limits source correction to S04-F01. Keep this discrepancy visible in the next founder review.
+- Preserve for S05: instrumented development native startup `21.989 seconds` against the provisional `15-second` target; Windows CI cold native builds `9m15s` and `11m20s` against the provisional `4-minute` target. These target misses are not reclassified or optimized in this remediation.
+- The disposable directory `C:\Users\Admin\AppData\Local\Temp\s04-gov001-review-20261220-a7d91f` remains untouched. Its `source\apps\desktop\node_modules` reparse point was verified to target `C:\New era of SaaS\apps\desktop\node_modules`; no process command line referenced the review directory during inspection. A future cleanup must be separately authorized, remove only that link first without `-Recurse`, then verify no reparse points remain before deleting the exact temporary root. No cleanup or execution-policy bypass occurred.
+- S04-F01 is **IMPLEMENTED, locally tested, pending targeted independent verification**. Do not mark it `VERIFIED CLOSED`. S04 and P01 remain unaccepted; P01 phase acceptance remains `NOT_RUN`. Production authentication, durable audit retention, future agent execution authorization, dependency distribution integrity, same-user/privileged-process trust limits, unavailable supplementary scan evidence, independent native restart validation and performance investigation remain open obligations.
+
+## Earlier candidate publication snapshot - historical, superseded by this addendum
 
 ### Decision and scope
 

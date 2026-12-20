@@ -1,5 +1,38 @@
 # P01-S04 Independent Security Review Package
 
+## Targeted S04-F01 follow-up handoff
+
+The prior separated GOV-001 review returned **APPROVE** for the implementation source `81cbc114f267d57dd37c66aab4b592ab1dc149f2` and handoff `c329cd80aef085e4cb7cb43e20e8dbbf62eabe65`, with zero blocking findings and one low-severity, non-blocking finding, S04-F01. The founder authorized only the narrow pin-initialization correction. Do not repeat the general architecture review unless concrete evidence shows a regression.
+
+| Reference | Revision or status |
+|---|---|
+| Accepted main baseline | `de28c17184bc042c1a98159170403b0d4251de18` |
+| Prior reviewed source and handoff | `81cbc114f267d57dd37c66aab4b592ab1dc149f2` / `c329cd80aef085e4cb7cb43e20e8dbbf62eabe65` |
+| Corrected source candidate | `ceee611325d5e8209a9530812bee6efdf0f32923` |
+| Final handoff revision | Verify and record the current remote `codex/p01-s04` head that contains this package and the focused prompt |
+| Current-revision CI | Run `50638451900` completed successfully against `ceee611325d5e8209a9530812bee6efdf0f32923`; all Windows, Ubuntu 24.04 desktop and Ubuntu 24.04 PostgreSQL jobs passed |
+| S04-F01 state | Implemented and locally tested; pending targeted independent verification. Not `VERIFIED CLOSED` |
+| Founder status | The founder acknowledged the prior technical verdict and authorized the narrow correction. S04 and P01 acceptance remain pending. |
+
+### Prior independent evidence and limits
+
+- The reviewer found that malformed non-PEM input passed native transport initialization; later TLS verification still rejected the endpoint before credentials were sent.
+- The prior independent evidence was 69 PostgreSQL, 10 frontend and 6 Rust tests, plus verified production artifact exclusion.
+- The reviewer was a separate AI session under GOV-001, had participated in earlier S02/S03 reviews, and did not participate in S04 implementation or remediation. Exact model build and session identifiers were unavailable.
+- Independent supervisor restart and native desktop runtime validation were not performed. Implementation-session runtime evidence is recorded separately in `S04_VALIDATION_REPORT.md`.
+
+### Narrow verification requested
+
+Inspect `apps/desktop/src-tauri/src/transport.rs`, its new regression tests, the exact three-file source commit, lockfile changes, and CI evidence. Verify rejection of empty, malformed, non-certificate, non-CA, invalid-profile, expired and extra-certificate inputs; successful initialization and trusted endpoint communication; rejection of untrusted endpoint communication before application credentials; safe initialization errors; and absence of unrelated source changes. Preserve the original endpoint identity, TLS and credential lifecycle controls. The prior baseline's original behavior should be distinguished from the corrected result.
+
+The corrected local suites report 16 Rust, 10 frontend and 69 restricted PostgreSQL tests passed. CI run `50638451900` passed all three jobs, including locked Rust tests, artifact exclusion, the Windows native build, Python tests and the PostgreSQL-security job. Its Linux runner image was Ubuntu 24.04, runner version `2.338.2`; the Windows job used the `windows-latest` label, but its resolved OS image revision was not available from readable logs. Local native runtime evidence shows that the development supervisor certificate initialized successfully. The final handoff commit is the revision containing this package and the focused reviewer prompt; record its exact revision in the publication report. The reviewer must disclose provenance, issue an explicit technical verdict, and leave S04-F01 pending founder closure.
+
+### Preserved visual and operational notes
+
+- The synthetic workspace controls still appear under the composer; Settings exposes appearance only. This discrepancy was observed in the actual native window and intentionally remains unchanged because the authorized source scope is certificate validation.
+- Carry the existing performance misses into S05 unchanged: native startup 21.989 seconds versus provisional 15 seconds; cold Windows CI native builds 9m15s and 11m20s versus provisional 4 minutes.
+- The disposable review directory cleanup remains outstanding. Its `source\apps\desktop\node_modules` junction points to the workspace dependency tree. Remove only the exact junction first, without recursion, and remove the temporary root only after verifying no reparse points remain and after separate authorization.
+
 ## Review status
 
 This is an implementation-agent handoff under GOV-001. It is not a security approval, phase acceptance, or production certification. The reviewer must be a separate AI session that did not participate in the S04 implementation or remediation.

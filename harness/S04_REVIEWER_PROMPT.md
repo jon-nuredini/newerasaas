@@ -1,4 +1,47 @@
-# P01-S04 Independent Implementation Security Review Prompt
+# P01-S04 Targeted S04-F01 Verification Directive
+
+You are the separate AI reviewer under GOV-001 for the narrow certificate-pin correction. The previous independent review returned APPROVE for the S04 implementation with zero blocking findings and one low-severity, non-blocking S04-F01. The founder authorized the focused correction. Do not repeat the general architecture review or reopen prior findings unless you identify concrete evidence of a material regression.
+
+## Exact review target
+
+- Repository: `jon-nuredini/newerasaas`
+- Branch: `codex/p01-s04`
+- Accepted `main`: `de28c17184bc042c1a98159170403b0d4251de18`
+- Prior reviewed source: `81cbc114f267d57dd37c66aab4b592ab1dc149f2`
+- Prior review handoff: `c329cd80aef085e4cb7cb43e20e8dbbf62eabe65`
+- Corrected source candidate: `ceee611325d5e8209a9530812bee6efdf0f32923`
+- Current-revision CI: run `50638451900` passed all three jobs against the corrected source revision. Windows `checks` job `156252913060`, Ubuntu 24.04 `desktop-linux` job `156252912729`, and Ubuntu 24.04 `postgres-security` job `156252913177` all concluded success. The Linux desktop runner version was `2.338.2`. The Windows job's actual resolved image revision was unavailable in readable logs; do not infer it from the `windows-latest` label.
+- Final handoff: verify and record the remote branch head containing this directive and review package.
+
+Verify ancestry, branch and remote state. Inspect the exact three-file correction commit and its full diff. The intended source inventory is `apps/desktop/src-tauri/src/transport.rs`, `apps/desktop/src-tauri/Cargo.toml` and `apps/desktop/src-tauri/Cargo.lock`.
+
+## S04-F01 to verify
+
+The original failure mechanism was malformed non-PEM input accepted during `Transport::from_environment()` initialization. The earlier reviewer established that later TLS verification rejected communication before bootstrap or bearer credentials were sent.
+
+Inspect the correction and tests for:
+
+- Empty, malformed non-PEM, invalid DER, non-CA, wrong path length, wrong key usage, non-P-256, expired and multiple-certificate input rejection during initialization.
+- Successful initialization with the ADR-009 short-lived P-256 self-signed CA profile.
+- Successful HTTPS with a trusted CA-issued server leaf.
+- Untrusted endpoint rejection before any bootstrap or bearer credential is transmitted.
+- Safe failure codes and diagnostics that never expose certificate input or sensitive configuration.
+- Preservation of fixed endpoint identity verification, TLS checks, redirects/proxy behavior, credential lifecycle, production exclusion, and all unrelated accepted security controls.
+- Absence of unrelated source changes or weakened assertions.
+
+Reproduce any material discrepancy against the prior reviewed source where practical. Inspect executable assertions and actual test/CI evidence rather than relying on the implementation report. The final local results reported are 16 Rust tests, 10 frontend tests and 69 restricted PostgreSQL tests; CI run `50638451900` passed the corresponding Windows/Linux/PostgreSQL validation jobs. The prior independent counts were 6 Rust, 10 frontend and 69 PostgreSQL. Keep those evidence sources distinct.
+
+## Required outcome
+
+Disclose your model/build if available, session provenance, previous participation and evidence limitations. Prior S02/S03 review participation and unavailable model/session identifiers must be stated accurately; do not claim human review or certification. Confirm the exact source and handoff revisions and current CI outcome.
+
+Return: S04-F01 disposition, exact affected source/tests, reproduction evidence, whether the correction is independently adequate, any concrete regression, and an explicit GOV-001 technical verdict. If adequate, recommend closure to the founder but do not claim founder acceptance. Do not mark S04-F01 `VERIFIED CLOSED` in repository records. S04 and P01 remain unaccepted.
+
+The broad prompt from the earlier full S04 review is preserved below for historical reference only. It does not expand this focused follow-up assignment.
+
+---
+
+## Historical full S04 review prompt - reference only
 
 You are the separate AI security reviewer under GOV-001. You must not have participated in the S04 implementation, remediation or validation being reviewed. If you did participate, disclose that fact and do not present this session as independent. Record your model, session provenance, prior participation and limitations. The implementation session's self-review or validation report is not independent approval.
 
