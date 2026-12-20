@@ -909,6 +909,7 @@ dependencies = [
 name = "foundation-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "rcgen",
  "reqwest",
  "rustls",
@@ -916,8 +917,10 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "time",
  "tokio",
  "uuid",
+ "x509-parser",
 ]
 
 [[package]]

@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 const API_ORIGIN: &str = "https://127.0.0.1:8766";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CERTIFICATE_PEM_BYTES: usize = 16 * 1024;
+const MAX_TRUST_ROOT_LIFETIME_SECONDS: i64 = 8 * 60 * 60 + 2 * 60;
 
 #[derive(Clone)]
 pub struct Transport {
@@ -65,28 +67,32 @@ impl Transport {
                 eprintln!("S04 native transport is disabled for this process");
                 Ok(Self::disabled())
             }
-            (Some(certificate_pem), Some(bootstrap_secret))
-                if (32..=256).contains(&bootstrap_secret.len()) =>
-            {
-                eprintln!("S04 native transport received development trust material");
-                let certificate = reqwest::Certificate::from_pem(certificate_pem.as_bytes())
-                    .map_err(|_| {
-                        eprintln!("S04 native transport rejected its backend certificate input");
-                        ApiFailure::new("backend_unavailable")
-                    })?;
-                let client = pinned_client(certificate).map_err(|_| {
-                    eprintln!("S04 native transport client initialization failed");
-                    ApiFailure::new("backend_unavailable")
-                })?;
-                Ok(Self {
-                    client: Some(client),
-                    bootstrap_secret: Some(bootstrap_secret),
-                    session: Default::default(),
-                    refresh_lock: Default::default(),
-                })
+            (Some(certificate_pem), Some(bootstrap_secret)) => {
+                Self::from_credentials(&certificate_pem, &bootstrap_secret)
             }
             _ => Err(ApiFailure::new("backend_unavailable")),
         }
+    }
+
+    fn from_credentials(certificate_pem: &str, bootstrap_secret: &str) -> Result<Self, ApiFailure> {
+        if !(32..=256).contains(&bootstrap_secret.len()) {
+            return Err(ApiFailure::new("backend_unavailable"));
+        }
+        let certificate = validate_trust_root(certificate_pem).map_err(|_| {
+            eprintln!("S04 native transport rejected its backend certificate input");
+            ApiFailure::new("backend_unavailable")
+        })?;
+        let client = pinned_client(certificate).map_err(|_| {
+            eprintln!("S04 native transport client initialization failed");
+            ApiFailure::new("backend_unavailable")
+        })?;
+        eprintln!("S04 native transport received development trust material");
+        Ok(Self {
+            client: Some(client),
+            bootstrap_secret: Some(bootstrap_secret.to_owned()),
+            session: Default::default(),
+            refresh_lock: Default::default(),
+        })
     }
 
     fn client(&self) -> Result<&reqwest::Client, ApiFailure> {
@@ -249,6 +255,85 @@ fn pinned_client(certificate: reqwest::Certificate) -> Result<reqwest::Client, A
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| ApiFailure::new("backend_unavailable"))
+}
+
+fn validate_trust_root(certificate_pem: &str) -> Result<reqwest::Certificate, ()> {
+    if certificate_pem.is_empty()
+        || certificate_pem.len() > MAX_CERTIFICATE_PEM_BYTES
+        || !certificate_pem.starts_with("-----BEGIN CERTIFICATE-----")
+    {
+        return Err(());
+    }
+
+    let (remaining_pem, pem) =
+        x509_parser::pem::parse_x509_pem(certificate_pem.as_bytes()).map_err(|_| ())?;
+    if pem.label != "CERTIFICATE" || !remaining_pem.iter().all(u8::is_ascii_whitespace) {
+        return Err(());
+    }
+
+    let (remaining_der, certificate) =
+        x509_parser::parse_x509_certificate(&pem.contents).map_err(|_| ())?;
+    if !remaining_der.is_empty() {
+        return Err(());
+    }
+    if certificate.extensions().iter().any(|extension| {
+        extension.critical
+            && !matches!(
+                extension.oid.to_id_string().as_str(),
+                "2.5.29.15" | "2.5.29.19"
+            )
+    }) {
+        return Err(());
+    }
+
+    let basic_constraints = certificate.basic_constraints().map_err(|_| ())?.ok_or(())?;
+    if !basic_constraints.critical
+        || !basic_constraints.value.ca
+        || basic_constraints.value.path_len_constraint != Some(0)
+    {
+        return Err(());
+    }
+
+    let key_usage = certificate.key_usage().map_err(|_| ())?.ok_or(())?;
+    let exact_root_key_usage = key_usage.value.key_cert_sign()
+        && key_usage.value.crl_sign()
+        && !key_usage.value.digital_signature()
+        && !key_usage.value.non_repudiation()
+        && !key_usage.value.key_encipherment()
+        && !key_usage.value.data_encipherment()
+        && !key_usage.value.key_agreement()
+        && !key_usage.value.encipher_only()
+        && !key_usage.value.decipher_only();
+    if !key_usage.critical || !exact_root_key_usage {
+        return Err(());
+    }
+
+    let validity = certificate.validity();
+    let lifetime_seconds = validity.not_after.timestamp() - validity.not_before.timestamp();
+    if !validity.is_valid() || !(1..=MAX_TRUST_ROOT_LIFETIME_SECONDS).contains(&lifetime_seconds) {
+        return Err(());
+    }
+
+    if certificate.tbs_certificate.subject != certificate.tbs_certificate.issuer
+        || certificate
+            .verify_signature(Some(certificate.public_key()))
+            .is_err()
+    {
+        return Err(());
+    }
+
+    let public_key_algorithm = &certificate.public_key().algorithm;
+    let is_p256 = public_key_algorithm.algorithm.to_id_string() == "1.2.840.10045.2.1"
+        && public_key_algorithm
+            .parameters
+            .as_ref()
+            .and_then(|parameters| parameters.as_oid().ok())
+            .is_some_and(|curve| curve.to_id_string() == "1.2.840.10045.3.1.7");
+    if !is_p256 {
+        return Err(());
+    }
+
+    reqwest::Certificate::from_der(&pem.contents).map_err(|_| ())
 }
 
 fn endpoint(path: &str) -> Url {
@@ -461,6 +546,195 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
 
+    const TEST_BOOTSTRAP_SECRET: &str = "synthetic-bootstrap-secret-for-transport-tests";
+
+    fn test_ca_certificate() -> rcgen::Certificate {
+        test_ca_certificate_with(
+            0,
+            vec![
+                rcgen::KeyUsagePurpose::KeyCertSign,
+                rcgen::KeyUsagePurpose::CrlSign,
+            ],
+            &rcgen::PKCS_ECDSA_P256_SHA256,
+        )
+    }
+
+    fn test_ca_certificate_with(
+        path_length: u8,
+        key_usages: Vec<rcgen::KeyUsagePurpose>,
+        algorithm: &'static rcgen::SignatureAlgorithm,
+    ) -> rcgen::Certificate {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+
+        let now = time::OffsetDateTime::now_utc();
+        let mut params = CertificateParams::default();
+        params.not_before = now - time::Duration::minutes(1);
+        params.not_after = now + time::Duration::hours(8);
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(path_length));
+        params.key_usages = key_usages;
+        params
+            .self_signed(&KeyPair::generate_for(algorithm).unwrap())
+            .unwrap()
+    }
+
+    fn certificate_pem(certificate: &rcgen::Certificate) -> String {
+        use base64::Engine;
+
+        let encoded = base64::engine::general_purpose::STANDARD.encode(certificate.der().as_ref());
+        let lines = encoded
+            .as_bytes()
+            .chunks(64)
+            .map(|line| std::str::from_utf8(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("-----BEGIN CERTIFICATE-----\n{lines}\n-----END CERTIFICATE-----\n")
+    }
+
+    #[test]
+    fn malformed_non_pem_certificate_is_rejected_during_initialization() {
+        const CERTIFICATE_ENV: &str = "S04_BACKEND_CERT_PEM";
+        const BOOTSTRAP_ENV: &str = "S04_DEV_BOOTSTRAP_SECRET";
+        let previous_certificate = std::env::var_os(CERTIFICATE_ENV);
+        let previous_bootstrap = std::env::var_os(BOOTSTRAP_ENV);
+        std::env::set_var(CERTIFICATE_ENV, "not a PEM certificate");
+        std::env::set_var(BOOTSTRAP_ENV, "synthetic-bootstrap-secret-for-test");
+
+        let result = Transport::from_environment();
+
+        match previous_certificate {
+            Some(value) => std::env::set_var(CERTIFICATE_ENV, value),
+            None => std::env::remove_var(CERTIFICATE_ENV),
+        }
+        match previous_bootstrap {
+            Some(value) => std::env::set_var(BOOTSTRAP_ENV, value),
+            None => std::env::remove_var(BOOTSTRAP_ENV),
+        }
+
+        assert!(
+            result.is_err(),
+            "malformed pin must fail during initialization"
+        );
+    }
+
+    #[test]
+    fn valid_short_lived_p256_ca_initializes_the_transport() {
+        let certificate = test_ca_certificate();
+        let trust_pem = certificate_pem(&certificate);
+        let transport = Transport::from_credentials(&trust_pem, TEST_BOOTSTRAP_SECRET).unwrap();
+
+        assert!(transport.client.is_some());
+        assert_eq!(
+            transport.bootstrap_secret.as_deref(),
+            Some(TEST_BOOTSTRAP_SECRET)
+        );
+    }
+
+    #[test]
+    fn empty_certificate_input_is_rejected_during_initialization() {
+        let error = Transport::from_credentials("", TEST_BOOTSTRAP_SECRET)
+            .err()
+            .expect("empty certificate must be rejected");
+        assert_eq!(error.code, "backend_unavailable");
+    }
+
+    #[test]
+    fn invalid_der_inside_certificate_pem_is_rejected_without_echoing_input() {
+        let malformed_der = "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----";
+        let error = Transport::from_credentials(malformed_der, TEST_BOOTSTRAP_SECRET)
+            .err()
+            .expect("invalid certificate DER must be rejected");
+        assert_eq!(error.code, "backend_unavailable");
+        assert!(!format!("{error:?}").contains("Zm9v"));
+    }
+
+    #[test]
+    fn a_valid_non_ca_certificate_is_rejected_as_a_trust_root() {
+        let leaf = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let leaf_pem = certificate_pem(&leaf.cert);
+        let error = Transport::from_credentials(&leaf_pem, TEST_BOOTSTRAP_SECRET)
+            .err()
+            .expect("a non-CA leaf must not be accepted as a root");
+        assert_eq!(error.code, "backend_unavailable");
+    }
+
+    #[test]
+    fn a_ca_with_an_unexpected_path_length_is_rejected() {
+        let certificate = test_ca_certificate_with(
+            1,
+            vec![
+                rcgen::KeyUsagePurpose::KeyCertSign,
+                rcgen::KeyUsagePurpose::CrlSign,
+            ],
+            &rcgen::PKCS_ECDSA_P256_SHA256,
+        );
+        let error =
+            Transport::from_credentials(&certificate_pem(&certificate), TEST_BOOTSTRAP_SECRET)
+                .err()
+                .expect("a root that permits an intermediate must be rejected");
+        assert_eq!(error.code, "backend_unavailable");
+    }
+
+    #[test]
+    fn a_ca_without_certificate_signing_usage_is_rejected() {
+        let certificate = test_ca_certificate_with(
+            0,
+            vec![rcgen::KeyUsagePurpose::CrlSign],
+            &rcgen::PKCS_ECDSA_P256_SHA256,
+        );
+        let error =
+            Transport::from_credentials(&certificate_pem(&certificate), TEST_BOOTSTRAP_SECRET)
+                .err()
+                .expect("a root without keyCertSign must be rejected");
+        assert_eq!(error.code, "backend_unavailable");
+    }
+
+    #[test]
+    fn a_non_p256_ca_is_rejected() {
+        let certificate = test_ca_certificate_with(
+            0,
+            vec![
+                rcgen::KeyUsagePurpose::KeyCertSign,
+                rcgen::KeyUsagePurpose::CrlSign,
+            ],
+            &rcgen::PKCS_ECDSA_P384_SHA384,
+        );
+        let error =
+            Transport::from_credentials(&certificate_pem(&certificate), TEST_BOOTSTRAP_SECRET)
+                .err()
+                .expect("the ADR-009 trust root must use P-256");
+        assert_eq!(error.code, "backend_unavailable");
+    }
+
+    #[test]
+    fn an_expired_trust_root_is_rejected() {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair, KeyUsagePurpose};
+
+        let now = time::OffsetDateTime::now_utc();
+        let mut params = CertificateParams::default();
+        params.not_before = now - time::Duration::hours(2);
+        params.not_after = now - time::Duration::hours(1);
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let certificate = params
+            .self_signed(&KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap())
+            .unwrap();
+        let error =
+            Transport::from_credentials(&certificate_pem(&certificate), TEST_BOOTSTRAP_SECRET)
+                .err()
+                .expect("expired trust roots must be rejected");
+        assert_eq!(error.code, "backend_unavailable");
+    }
+
+    #[test]
+    fn multiple_pem_certificates_are_rejected_as_a_pin() {
+        let certificate = test_ca_certificate();
+        let pem = certificate_pem(&certificate);
+        let error = Transport::from_credentials(&format!("{pem}{pem}"), TEST_BOOTSTRAP_SECRET)
+            .err()
+            .expect("the pin must contain one trust root");
+        assert_eq!(error.code, "backend_unavailable");
+    }
+
     #[test]
     fn malformed_workspace_selectors_are_rejected() {
         assert!(parse_uuid("not-a-uuid").is_err());
@@ -526,7 +800,7 @@ mod tests {
         use rustls::{ServerConfig, ServerConnection, StreamOwned};
         use std::sync::Arc;
 
-        let trusted = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let trusted = test_ca_certificate();
         let impostor = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
         let impostor_certificate: CertificateDer<'static> = impostor.cert.der().clone();
         let impostor_key = PrivatePkcs8KeyDer::from(impostor.signing_key.serialize_der());
@@ -553,7 +827,7 @@ mod tests {
             sender.send(application_bytes).unwrap();
         });
 
-        let pinned = reqwest::Certificate::from_der(trusted.cert.der().as_ref()).unwrap();
+        let pinned = reqwest::Certificate::from_der(trusted.der().as_ref()).unwrap();
         let client = pinned_client(pinned).unwrap();
         let result = client
             .get(format!("https://{address}/__development/session"))
@@ -577,9 +851,12 @@ mod tests {
         use std::sync::Arc;
 
         let mut root_params = CertificateParams::default();
+        let now = time::OffsetDateTime::now_utc();
+        root_params.not_before = now - time::Duration::minutes(1);
+        root_params.not_after = now + time::Duration::hours(8);
         root_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         root_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-        let root_key = KeyPair::generate().unwrap();
+        let root_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let root_certificate = root_params.self_signed(&root_key).unwrap();
         let issuer = Issuer::from_params(&root_params, &root_key);
 
@@ -587,7 +864,7 @@ mod tests {
         leaf_params.is_ca = IsCa::ExplicitNoCa;
         leaf_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        let leaf_key = KeyPair::generate().unwrap();
+        let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let leaf_certificate = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
         let leaf_der: CertificateDer<'static> = leaf_certificate.der().clone();
         let private_key = PrivatePkcs8KeyDer::from(leaf_key.serialize_der());
@@ -615,9 +892,11 @@ mod tests {
             sender.send(application_bytes).unwrap();
         });
 
-        let pinned = reqwest::Certificate::from_der(root_certificate.der().as_ref()).unwrap();
-        let client = pinned_client(pinned).unwrap();
-        let response = client
+        let trust_pem = certificate_pem(&root_certificate);
+        let transport = Transport::from_credentials(&trust_pem, TEST_BOOTSTRAP_SECRET).unwrap();
+        let response = transport
+            .client()
+            .unwrap()
             .get(format!("https://{address}/health"))
             .header("x-s04-dev-bootstrap", "seeded-development-credential")
             .send()
