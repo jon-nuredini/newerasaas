@@ -6,6 +6,7 @@
 - **Validation level:** Phase
 - **Date:** 2026-12-20
 - **Source baseline:** `9bf0aa8346546e0621805a6de31280cf71af7e11` on `main`, including accepted S04
+- **S05 evidence candidate:** `f299e9c46087812ba4699483df877bbbb3940496`
 - **Validation branch:** `codex/p01-s05`
 - **Risk:** R4. The phase combines authentication, tenant isolation, database privileges, native credential transport and recovery.
 - **Summary:** S01-S04 are accepted within slice scope. The integrated PostgreSQL, frontend and Rust regressions pass, exact-revision Windows/Linux/PostgreSQL CI passes, and the native development flow completed authorized operations in both synthetic organizations. Phase readiness remains blocked by unapproved performance budgets, missing direct native foreign-tenant denial evidence, incomplete clean-checkout/native interaction evidence, and the required separate GOV-001 P01 review and founder phase decision. P01 acceptance remains NOT_RUN.
