@@ -13,11 +13,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13.12'
+      - run: rustup show active-toolchain
+        working-directory: apps/desktop
       - run: npm ci
+        working-directory: apps/desktop
+      - run: npm test
         working-directory: apps/desktop
       - run: npm run build
         working-directory: apps/desktop
+      - run: npm audit --audit-level=moderate
+        working-directory: apps/desktop
+      - run: cargo test --locked
+        working-directory: apps/desktop/src-tauri
       - run: npm run tauri -- build --no-bundle -- --locked
+        working-directory: apps/desktop
+      - run: node scripts/verify-production-artifacts.mjs --native
         working-directory: apps/desktop
       - run: python -m pip install -r requirements.lock
         working-directory: services/backend
@@ -66,3 +76,32 @@ jobs:
         if: always()
         shell: bash
         run: docker stop "s02-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || true
+  desktop-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.1'
+      - name: Install Tauri Linux build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl file libssl-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: rustup show active-toolchain
+        working-directory: apps/desktop
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: npm test
+        working-directory: apps/desktop
+      - run: npm run build
+        working-directory: apps/desktop
+      - run: npm audit --audit-level=moderate
+        working-directory: apps/desktop
+      - run: cargo test --locked
+        working-directory: apps/desktop/src-tauri
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+        working-directory: apps/desktop/src-tauri
+      - run: cargo audit
+        working-directory: apps/desktop/src-tauri
+      - run: node scripts/verify-production-artifacts.mjs
+        working-directory: apps/desktop
