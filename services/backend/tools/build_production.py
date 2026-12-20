@@ -4,7 +4,15 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("main.py", "s02/__init__.py", "s02/api.py", "s02/authorization.py", "s02/database.py")
+FILES = (
+    "main.py",
+    "s02/__init__.py",
+    "s02/api.py",
+    "s02/authorization.py",
+    "s02/database.py",
+    "s04/__init__.py",
+    "s04/observability.py",
+)
 ENTRY = """from main import app
 import os
 import uvicorn

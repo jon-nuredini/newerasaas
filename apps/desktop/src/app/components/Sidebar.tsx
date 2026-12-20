@@ -9,7 +9,7 @@ import {
   SettingsIcon,
 } from '../icons';
 
-type Organization = { name: string; monogram: string };
+type Organization = { id: string; name: string; monogram: string };
 
 function BackendIndicator() {
   const status = useBackendStatus();

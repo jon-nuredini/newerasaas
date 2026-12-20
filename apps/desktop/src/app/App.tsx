@@ -4,11 +4,12 @@ import { Notice } from './components/Notice';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
+import { WorkspacePanel } from './components/WorkspacePanel';
 import { useTheme } from './useTheme';
 
 const organizations = [
-  { name: 'Northstar Studio', monogram: 'N' },
-  { name: 'Cedarline Rentals', monogram: 'C' },
+  { id: '00000000-0000-0000-0000-000000004201', name: 'Northstar Studio', monogram: 'N' },
+  { id: '00000000-0000-0000-0000-000000004202', name: 'Cedarline Rentals', monogram: 'C' },
 ];
 
 export function App() {
@@ -75,18 +76,25 @@ export function App() {
           organization={organization}
           organizations={organizations}
           onOrganizationChange={(next) => {
-            const nextIndex = organizations.findIndex((item) => item.name === next.name);
+            const nextIndex = organizations.findIndex((item) => item.id === next.id);
             if (nextIndex >= 0) setOrganizationIndex(nextIndex);
-            showNotice('Organization display changed. Backend access is unchanged.');
+            showNotice('Workspace context requested. Membership is verified by the backend.');
           }}
           onNewConversation={startConversation}
           onOpenSettings={() => setSettingsOpen(true)}
           settingsTriggerRef={settingsTriggerRef}
         />
         <main className="workspace" id="main-content">
-          <div className="home-composition">
+          <div className="home-composition home-composition--functional">
             <h1 className="welcome-title">What would you like to work on?</h1>
             <Composer key={conversationKey} onNotice={showNotice} />
+            {import.meta.env.DEV && (
+              <WorkspacePanel
+                key={organization.id}
+                organizationId={organization.id}
+                organizationName={organization.name}
+              />
+            )}
           </div>
         </main>
       </div>

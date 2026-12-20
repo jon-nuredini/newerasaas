@@ -1,0 +1,76 @@
+"""Serve the opt-in S04 synthetic API over loopback HTTPS only."""
+import asyncio
+import json
+import os
+import ssl
+import sys
+import tempfile
+from pathlib import Path
+
+from s02.database import create_application_engine
+from s04.dev_app import create_s04_demo_app
+
+
+def read_startup_message():
+    line = sys.stdin.readline(64 * 1024 + 1)
+    if not line or len(line) > 64 * 1024:
+        raise RuntimeError("S04 development startup message is missing or too large")
+    config = json.loads(line)
+    required = {
+        "bootstrap_secret", "signing_key_hex", "database_dsn", "certificate_pem", "private_key_pem"
+    }
+    if set(config) != required:
+        raise RuntimeError("S04 development startup configuration is invalid")
+    return config
+
+
+async def serve(config):
+    secret_directory = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "NewEraSaaS" / "S04"
+    secret_directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".s04-tls-", dir=secret_directory) as directory:
+        temp = Path(directory)
+        cert_path = temp / "backend-cert.pem"
+        key_path = temp / "backend-key.pem"
+        cert_path.write_text(config.pop("certificate_pem"), encoding="ascii")
+        key_path.write_text(config.pop("private_key_pem"), encoding="ascii")
+        if os.name != "nt":
+            os.chmod(temp, 0o700)
+            os.chmod(cert_path, 0o600)
+            os.chmod(key_path, 0o600)
+
+        signing_key = bytes.fromhex(config.pop("signing_key_hex"))
+        bootstrap_secret = config.pop("bootstrap_secret")
+        database_dsn = config.pop("database_dsn")
+        engine = create_application_engine(database_dsn, pool_size=5, max_overflow=0)
+        app = create_s04_demo_app(engine, signing_key, bootstrap_secret)
+        import uvicorn
+
+        uvicorn_config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=8766,
+            ssl_certfile=str(cert_path),
+            ssl_keyfile=str(key_path),
+            ssl_version=ssl.PROTOCOL_TLS_SERVER,
+            log_level="warning",
+            access_log=False,
+        )
+        uvicorn_config.load()
+        del signing_key
+        del bootstrap_secret
+        del database_dsn
+
+    server = uvicorn.Server(uvicorn_config)
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        if task.done():
+            await task
+            raise RuntimeError("S04 HTTPS backend failed during startup")
+        await asyncio.sleep(0.02)
+    print("S04_SERVER_READY", flush=True)
+    await task
+
+
+if __name__ == "__main__":
+    message = read_startup_message()
+    asyncio.run(serve(message))
