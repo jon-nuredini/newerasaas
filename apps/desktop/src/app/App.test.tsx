@@ -79,10 +79,28 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
 describe('S04 desktop workspace foundation', () => {
+  it('keeps the home screen centered on the greeting and composer', async () => {
+    render(<App />);
+
+    await screen.findByText('Backend connected');
+    const main = screen.getByRole('main');
+    const composition = main.querySelector('.home-composition');
+
+    expect(screen.getByRole('heading', { name: 'What would you like to work on?' })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeTruthy();
+    expect(composition?.classList.contains('home-composition--functional')).toBe(false);
+    expect(screen.queryByText('Organization workspace')).toBeNull();
+    expect(screen.queryByText('Recent work')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Workspace records' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check access' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'New record' })).toBeNull();
+  });
+
   it('collapses the sidebar and keeps organization selection explicitly non-authoritative', async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -100,12 +118,94 @@ describe('S04 desktop workspace foundation', () => {
     await user.click(screen.getByRole('menuitemradio', { name: /Cedarline Rentals/ }));
     expect(screen.getByRole('button', { name: /Current: Cedarline Rentals/ })).toBeTruthy();
     expect(screen.getByText('Workspace context requested. Membership is verified by the backend.')).toBeTruthy();
+
+    expect(screen.queryByText('Synthetic B record')).toBeNull();
+    expect(invokeMock.mock.calls.some(([command, args]) =>
+      command === 'list_records' && args.organizationId.endsWith('4202'))).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Open validation workspace' }));
     await screen.findByText('Synthetic B record');
     expect(invokeMock.mock.calls.some(([command, args]) =>
       command === 'workspace_context' && args.organizationId.endsWith('4202'))).toBe(true);
     expect(invokeMock.mock.calls.some(([command, args]) =>
       command === 'list_records' && args.organizationId.endsWith('4202'))).toBe(true);
     expect(window.localStorage.getItem('liquid-intelligence.organization')).toBeNull();
+  });
+
+  it('keeps authorized reads and creates plus entitlement denial in the development Settings workspace', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { name: 'Development' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Open validation workspace' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Development workspace' })).toBeTruthy();
+    expect(await screen.findByText('Synthetic A record')).toBeTruthy();
+    expect(screen.getByLabelText('Verified role: owner')).toBeTruthy();
+    expect(invokeMock.mock.calls.some(([command, args]) =>
+      command === 'workspace_context' && args.organizationId.endsWith('4201'))).toBe(true);
+    expect(invokeMock.mock.calls.some(([command, args]) =>
+      command === 'list_records' && args.organizationId.endsWith('4201'))).toBe(true);
+
+    await user.type(screen.getByRole('textbox', { name: 'New record' }), 'A synthetic note');
+    await user.click(screen.getByRole('button', { name: 'Add record' }));
+    expect(await screen.findByText('A synthetic note')).toBeTruthy();
+    expect(invokeMock.mock.calls.some(([command, args]) =>
+      command === 'create_record'
+      && args.organizationId.endsWith('4201')
+      && args.value === 'A synthetic note')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Check access' }));
+    expect(await screen.findByText(/not available for this workspace.*Reference 73f8a0d1/)).toBeTruthy();
+    expect(screen.getByText('A synthetic note')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Close validation workspace' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 700 });
+    expect(screen.getByRole('heading', { name: 'What would you like to work on?' })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe('');
+    expect(screen.queryByText('Organization workspace')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check access' })).toBeNull();
+  });
+
+  it('does not expose the development validation workspace in a production composition', async () => {
+    const user = userEvent.setup();
+    vi.stubEnv('DEV', false);
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Development' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open validation workspace' })).toBeNull();
+  });
+
+  it('ignores a stale tenant response after closing validation and switching organizations', async () => {
+    const user = userEvent.setup();
+    let resolveOldRecords: ((records: Array<{ id: string; value: string }>) => void) | undefined;
+    invokeMock.mockImplementation((command: string, args?: { organizationId?: string; value?: string }) => {
+      if (command === 'list_records' && args?.organizationId?.endsWith('4201')) {
+        return new Promise((resolve) => { resolveOldRecords = resolve; });
+      }
+      return defaultCommand(command, args);
+    });
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Open validation workspace' }));
+    await screen.findByText('Resolving workspace access…');
+    await user.click(screen.getByRole('button', { name: 'Close validation workspace' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 700 });
+
+    await user.click(screen.getByRole('button', { name: /Current: Northstar Studio/ }));
+    await user.click(screen.getByRole('menuitemradio', { name: /Cedarline Rentals/ }));
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Open validation workspace' }));
+    expect(await screen.findByText('Synthetic B record')).toBeTruthy();
+
+    resolveOldRecords?.([{ id: '00000000-0000-0000-0000-000000004301', value: 'Stale A record' }]);
+    await waitFor(() => expect(screen.queryByText('Stale A record')).toBeNull());
+    expect(screen.getByText('Synthetic B record')).toBeTruthy();
   });
 
   it('expands the composer, supports Shift+Enter, and keeps preview submission local', async () => {
@@ -133,7 +233,7 @@ describe('S04 desktop workspace foundation', () => {
     const trigger = screen.getByRole('button', { name: 'Settings' });
 
     await user.click(trigger);
-    const dialog = await screen.findByRole('dialog', { name: 'Appearance' });
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
     expect(dialog.contains(document.activeElement)).toBe(true);
     await user.click(screen.getByRole('button', { name: /Dark/ }));
     expect(document.documentElement.dataset.theme).toBe('dark');

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Composer } from './components/Composer';
+import { DevelopmentWorkspaceDialog } from './components/DevelopmentWorkspaceDialog';
 import { Notice } from './components/Notice';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
-import { WorkspacePanel } from './components/WorkspacePanel';
 import { useTheme } from './useTheme';
 
 const organizations = [
@@ -16,6 +16,7 @@ export function App() {
   const [sidebarClosed, setSidebarClosed] = useState(false);
   const [organizationIndex, setOrganizationIndex] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [developmentWorkspaceOpen, setDevelopmentWorkspaceOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [conversationKey, setConversationKey] = useState(0);
   const { mode, changeMode } = useTheme();
@@ -59,6 +60,7 @@ export function App() {
   }
 
   function finishSettingsClose() {
+    setDevelopmentWorkspaceOpen(false);
     setSettingsOpen(false);
   }
 
@@ -85,27 +87,30 @@ export function App() {
           settingsTriggerRef={settingsTriggerRef}
         />
         <main className="workspace" id="main-content">
-          <div className="home-composition home-composition--functional">
+          <div className="home-composition">
             <h1 className="welcome-title">What would you like to work on?</h1>
             <Composer key={conversationKey} onNotice={showNotice} />
-            {import.meta.env.DEV && (
-              <WorkspacePanel
-                key={organization.id}
-                organizationId={organization.id}
-                organizationName={organization.name}
-              />
-            )}
           </div>
         </main>
       </div>
 
-      {settingsOpen && (
+      {settingsOpen && import.meta.env.DEV && developmentWorkspaceOpen ? (
+        <DevelopmentWorkspaceDialog
+          organizationId={organization.id}
+          organizationName={organization.name}
+          onBack={() => setDevelopmentWorkspaceOpen(false)}
+          onCloseComplete={finishSettingsClose}
+        />
+      ) : settingsOpen ? (
         <SettingsDialog
           mode={mode}
           onModeChange={changeMode}
+          onOpenDevelopmentWorkspace={
+            import.meta.env.DEV ? () => setDevelopmentWorkspaceOpen(true) : undefined
+          }
           onCloseComplete={finishSettingsClose}
         />
-      )}
+      ) : null}
       {notice && <Notice message={notice} onDismiss={dismissNotice} />}
     </div>
   );

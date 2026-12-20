@@ -536,13 +536,6 @@ textarea:focus:not(:focus-visible) {
   transform: translateY(-2vh);
 }
 
-.home-composition--functional {
-  align-self: start;
-  width: min(100%, 760px);
-  margin: 4vh auto;
-  transform: none;
-}
-
 .welcome-title {
   max-width: 100%;
   margin: 0;
@@ -995,6 +988,13 @@ textarea:focus:not(:focus-visible) {
   pointer-events: none;
 }
 
+.settings-dialog--development {
+  width: min(100%, 620px);
+  max-height: min(88vh, 740px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .settings-header {
   display: flex;
   min-height: 34px;
@@ -1041,6 +1041,84 @@ textarea:focus:not(:focus-visible) {
 .settings-close .icon {
   width: 15px;
   height: 15px;
+}
+
+.settings-appearance h3,
+.settings-development h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.settings-appearance h3 {
+  margin-bottom: 9px;
+}
+
+.settings-development {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 15px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-development__copy p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.settings-development__open {
+  min-height: 34px;
+  flex: none;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--elevated) 84%, transparent);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+  transition: background-color var(--motion-control) var(--ease-standard),
+    border-color var(--motion-control) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+
+.settings-development__open:hover {
+  border-color: var(--border-strong);
+  background: var(--elevated);
+}
+
+.settings-development__open:active {
+  transform: scale(0.98);
+}
+
+.settings-development-back {
+  min-height: 29px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color var(--motion-control) var(--ease-standard);
+}
+
+.settings-development-back:hover {
+  color: var(--text-primary);
+}
+
+.settings-development-panel {
+  animation: settings-enter var(--motion-surface) var(--ease-standard) both;
+}
+
+.settings-development-panel .workspace-panel {
+  margin-top: 9px;
 }
 
 .theme-options {

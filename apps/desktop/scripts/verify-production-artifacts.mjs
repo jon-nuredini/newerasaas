@@ -12,6 +12,8 @@ const forbiddenMarkers = [
   '/__development/session',
   'workspace_context',
   'check_optional_entitlement',
+  'Open validation workspace',
+  'Development workspace',
 ];
 
 function collectFrontendFiles(directory) {

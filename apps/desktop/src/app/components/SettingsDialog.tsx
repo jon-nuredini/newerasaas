@@ -11,10 +11,12 @@ const themeOptions: { id: ThemeMode; label: string; icon: typeof SunIcon }[] = [
 export function SettingsDialog({
   mode,
   onModeChange,
+  onOpenDevelopmentWorkspace,
   onCloseComplete,
 }: {
   mode: ThemeMode;
   onModeChange: (mode: ThemeMode) => void;
+  onOpenDevelopmentWorkspace?: () => void;
   onCloseComplete: () => void;
 }) {
   const [closing, setClosing] = useState(false);
@@ -41,7 +43,9 @@ export function SettingsDialog({
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
       if (!dialog) return;
       const focusable = Array.from(
-        dialog.querySelectorAll<HTMLElement>('button:not([disabled])'),
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
       );
       if (focusable.length === 0) return;
       const first = focusable[0];
@@ -87,33 +91,51 @@ export function SettingsDialog({
         aria-labelledby="settings-title"
       >
         <div className="settings-header">
-          <h2 id="settings-title">Appearance</h2>
+          <h2 id="settings-title">Settings</h2>
           <button
             ref={closeButtonRef}
             className="icon-button settings-close"
             type="button"
             onClick={beginClose}
-            aria-label="Close appearance settings"
+            aria-label="Close settings"
             title="Close"
           >
             <CloseIcon className="icon" />
           </button>
         </div>
-        <div className="theme-options" role="group" aria-label="Color theme">
-          {themeOptions.map(({ id, label, icon: Icon }) => (
+        <section className="settings-appearance" aria-labelledby="settings-appearance-title">
+          <h3 id="settings-appearance-title">Appearance</h3>
+          <div className="theme-options" role="group" aria-label="Color theme">
+            {themeOptions.map(({ id, label, icon: Icon }) => (
+              <button
+                className={'theme-option' + (mode === id ? ' theme-option--selected' : '')}
+                type="button"
+                key={id}
+                aria-pressed={mode === id}
+                onClick={() => onModeChange(id)}
+              >
+                <Icon className="icon" />
+                <span>{label}</span>
+                {mode === id && <CheckIcon className="icon theme-option__check" />}
+              </button>
+            ))}
+          </div>
+        </section>
+        {import.meta.env.DEV && onOpenDevelopmentWorkspace && (
+          <section className="settings-development" aria-labelledby="settings-development-title">
+            <div className="settings-development__copy">
+              <h3 id="settings-development-title">Development</h3>
+              <p>Workspace validation</p>
+            </div>
             <button
-              className={'theme-option' + (mode === id ? ' theme-option--selected' : '')}
+              className="settings-development__open"
               type="button"
-              key={id}
-              aria-pressed={mode === id}
-              onClick={() => onModeChange(id)}
+              onClick={onOpenDevelopmentWorkspace}
             >
-              <Icon className="icon" />
-              <span>{label}</span>
-              {mode === id && <CheckIcon className="icon theme-option__check" />}
+              Open validation workspace
             </button>
-          ))}
-        </div>
+          </section>
+        )}
       </section>
     </div>
   );
