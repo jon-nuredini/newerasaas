@@ -208,6 +208,23 @@ impl Transport {
         decode(response).await
     }
 
+    async fn read_record(
+        &self,
+        organization_id: Uuid,
+        record_id: Uuid,
+    ) -> Result<Record, ApiFailure> {
+        let result: Record = self
+            .authenticated(
+                Method::GET,
+                format!("/v1/organizations/{organization_id}/records/{record_id}"),
+            )
+            .await?;
+        if parse_uuid(&result.id).is_err() {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        Ok(result)
+    }
+
     async fn status(&self) -> Result<bool, ApiFailure> {
         let response = self
             .client()?
@@ -507,16 +524,7 @@ pub async fn read_record(
 ) -> Result<Record, ApiFailure> {
     let organization = parse_uuid(&organization_id)?;
     let record = parse_uuid(&record_id)?;
-    let result: Record = transport
-        .authenticated(
-            Method::GET,
-            format!("/v1/organizations/{organization}/records/{record}"),
-        )
-        .await?;
-    if parse_uuid(&result.id).is_err() {
-        return Err(ApiFailure::new("request_failed"));
-    }
-    Ok(result)
+    transport.read_record(organization, record).await
 }
 
 #[tauri::command]
@@ -909,6 +917,46 @@ mod tests {
             .to_ascii_lowercase()
             .contains("x-s04-dev-bootstrap: seeded-development-credential"));
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "run through services/backend/tools/run_native_transport_validation.py with the S04 demo backend"]
+    async fn live_native_transport_denies_foreign_record_without_disclosure() {
+        let trust_root = std::env::var("S04_BACKEND_CERT_PEM")
+            .expect("the validation runner supplies the per-run trust root");
+        let bootstrap_secret = std::env::var("S04_DEV_BOOTSTRAP_SECRET")
+            .expect("the validation runner supplies the per-run bootstrap credential");
+        let transport = Transport::from_credentials(&trust_root, &bootstrap_secret).unwrap();
+        let organization_a = Uuid::parse_str("00000000-0000-0000-0000-000000004201").unwrap();
+        let record_a = Uuid::parse_str("00000000-0000-0000-0000-000000004301").unwrap();
+        let record_b = Uuid::parse_str("00000000-0000-0000-0000-000000004302").unwrap();
+
+        let authorized: Record = transport
+            .read_record(organization_a, record_a)
+            .await
+            .expect("an authorized same-tenant record read must succeed");
+        assert_eq!(authorized.id, record_a.to_string());
+
+        let records: RecordList = transport
+            .authenticated(
+                Method::GET,
+                format!("/v1/organizations/{organization_a}/records"),
+            )
+            .await
+            .expect("an authorized tenant list must succeed");
+        assert!(records.records.iter().any(|record| record.id == record_a.to_string()));
+        assert!(!records.records.iter().any(|record| record.id == record_b.to_string()));
+
+        let denied = transport
+            .read_record(organization_a, record_b)
+            .await
+            .expect_err("a foreign-tenant record identifier must be denied");
+        assert_eq!(denied.code, "not_found");
+        assert!(denied
+            .correlation_id
+            .as_deref()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .is_some());
     }
 
     #[test]
