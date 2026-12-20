@@ -13,7 +13,7 @@ You are the separate AI reviewer under GOV-001. This is a focused verification o
 - Certificate correction source: `ceee611325d5e8209a9530812bee6efdf0f32923`
 - Final visual/source correction: `21004bbdf7746fbb198eed3129de09fccc4765a4`
 - Final review handoff: verify the exact published branch HEAD containing this prompt and review package; inspect the actual commit and ancestry rather than relying on this text.
-- CI: identify the completed Foundation workflow triggered by the final handoff push and verify it tested that exact revision. Do not infer a pass from the local report.
+- Verified CI on the pre-evidence-update handoff: [run `50647838957`](https://github.com/jon-nuredini/newerasaas/actions/runs/50647838957) completed successfully against `bfda2a4361c458770ea1b821cf8fcc94f07fba96` across Windows, Ubuntu 24.04 desktop and restricted PostgreSQL jobs. A handoff-only evidence update follows; identify and verify the workflow run for the exact final published branch head. Do not infer a pass from the local report.
 
 Verify repository state, branch and remote. Inspect the complete diff from the previous published baseline through the final source candidate. The visual correction inventory is `apps/desktop/src/app/App.tsx`, `apps/desktop/src/app/App.test.tsx`, `apps/desktop/src/app/components/SettingsDialog.tsx`, `apps/desktop/src/app/components/DevelopmentWorkspaceDialog.tsx`, `apps/desktop/src/styles/app.css` and `apps/desktop/scripts/verify-production-artifacts.mjs`. Confirm that no backend, Rust transport, migration, Tauri capability, CSP or dependency changes are included in this correction.
 

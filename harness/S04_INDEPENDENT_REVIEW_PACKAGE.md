@@ -11,7 +11,7 @@ This handoff adds two focused review targets to the prior GOV-001 evidence: (A) 
 | Certificate correction | `ceee611325d5e8209a9530812bee6efdf0f32923` |
 | Final visual/source correction | `21004bbdf7746fbb198eed3129de09fccc4765a4` |
 | Final review handoff | The published branch head containing this package and prompt; verify its exact hash and ancestry before review |
-| Current CI | Check the Foundation workflow triggered by the final handoff push and confirm it tested the exact branch head |
+| Verified CI before this handoff evidence update | [run `50647838957`](https://github.com/jon-nuredini/newerasaas/actions/runs/50647838957) passed Windows, Ubuntu 24.04 desktop and restricted PostgreSQL jobs on `bfda2a4361c458770ea1b821cf8fcc94f07fba96`; verify the final branch head's own workflow before review |
 | Finding status | S04-F01 and this visual correction are implemented and locally tested, pending targeted independent verification. Neither is marked `VERIFIED CLOSED` |
 | Acceptance status | S04 and P01 remain unaccepted; production security certification is not claimed |
 
@@ -27,7 +27,7 @@ Verify the validation workspace is reachable through Settings only in the author
 
 ### Existing evidence and limitations
 
-- Local evidence on source commit `21004bbdf7746fbb198eed3129de09fccc4765a4`: 69 restricted-role PostgreSQL 17.12 tests, 14 frontend tests, 16 Rust tests, frontend production build, Windows no-bundle native build, four-artifact exclusion scan, and npm advisory scan with zero findings. The PostgreSQL run emitted one existing Starlette/httpx deprecation warning; the native build emitted the existing `STATIC_VCRUNTIME` deprecation warning.
+- Local evidence on source commit `21004bbdf7746fbb198eed3129de09fccc4765a4`: 69 restricted-role PostgreSQL 17.12 tests, 14 frontend tests, 16 Rust tests, frontend production build, Windows no-bundle native build, four-artifact exclusion scan, and npm advisory scan with zero findings. The PostgreSQL run emitted one existing Starlette/httpx deprecation warning; the native build emitted the existing `STATIC_VCRUNTIME` deprecation warning. CI run `50647838957` then passed all three jobs on handoff revision `bfda2a4361c458770ea1b821cf8fcc94f07fba96`; the Windows cold native build took 11m25s against the unchanged provisional 4-minute target.
 - The production scan is marker-based and checks listed development strings; it is not a general binary proof. No dependencies or backend source changed in the visual correction.
 - Vite returned HTTP 200 at `127.0.0.1:1420`. One native process/window was present, but the computer-control surface reported it minimized and did not expose its UI tree. This implementation session therefore has no new manual visual confirmation of the final screen, theme rendering or native sidebar interaction.
 - Prior reviewer provenance remains: a separate AI session under GOV-001, prior S02/S03 review participation, no participation in S04 implementation or remediation, and unavailable exact model/session identifiers. The earlier review did not include independent supervisor restart or native desktop runtime validation. Keep all evidence sources separate.
