@@ -1,0 +1,234 @@
+"""Versioned, validated contracts shared by intelligence provider adapters."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+
+CONTRACT_VERSION = "1"
+
+
+class ContractModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ProviderMode(StrEnum):
+    CLOUD = "cloud"
+    LOCAL = "local"
+    FAKE = "fake"
+
+
+class DataRoutingPolicy(StrEnum):
+    CLOUD_ALLOWED = "cloud_allowed"
+    LOCAL_ONLY = "local_only"
+
+
+class Capability(StrEnum):
+    STREAMING = "streaming"
+    STRUCTURED_OUTPUT = "structured_output"
+    TOOL_PROPOSALS = "tool_proposals"
+    CANCELLATION = "cancellation"
+
+
+class CapabilityStatus(StrEnum):
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    UNKNOWN = "unknown"
+
+
+class ModelDescriptor(ContractModel):
+    version: Literal["1"] = CONTRACT_VERSION
+    provider_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    model_id: str = Field(min_length=1, max_length=256)
+    display_name: str = Field(min_length=1, max_length=256)
+    mode: ProviderMode
+    capabilities: dict[Capability, CapabilityStatus]
+    context_window_tokens: int | None = Field(default=None, ge=1)
+    maximum_output_tokens: int | None = Field(default=None, ge=1)
+
+    def capability(self, capability: Capability) -> CapabilityStatus:
+        """Missing declarations are unknown, never implicitly supported."""
+        return self.capabilities.get(capability, CapabilityStatus.UNKNOWN)
+
+
+class MessageRole(StrEnum):
+    SYSTEM = "system"
+    DEVELOPER = "developer"
+    USER = "user"
+    ASSISTANT = "assistant"
+    TOOL = "tool"
+
+
+class ConversationMessage(ContractModel):
+    version: Literal["1"] = CONTRACT_VERSION
+    role: MessageRole
+    content: str
+    tool_name: str | None = Field(default=None, max_length=128)
+
+
+class ToolDefinition(ContractModel):
+    """Server-owned model-facing description; it does not grant execution authority."""
+
+    version: Literal["1"] = CONTRACT_VERSION
+    tool_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
+    schema_version: str = Field(min_length=1, max_length=32)
+    description: str = Field(min_length=1, max_length=2048)
+    operation: Literal["read"]
+    input_schema: dict[str, JsonValue]
+
+
+class StructuredOutputSpec(ContractModel):
+    version: Literal["1"] = CONTRACT_VERSION
+    schema_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
+    schema_version: str = Field(min_length=1, max_length=32)
+    json_schema: dict[str, JsonValue]
+
+
+class ModelRequest(ContractModel):
+    """Backend-created request. Identity and credentials are intentionally absent."""
+
+    version: Literal["1"] = CONTRACT_VERSION
+    run_id: UUID
+    correlation_id: UUID
+    model_id: str = Field(min_length=1, max_length=256)
+    mode: ProviderMode
+    routing_policy: DataRoutingPolicy
+    messages: tuple[ConversationMessage, ...] = Field(min_length=1)
+    required_capabilities: frozenset[Capability] = frozenset()
+    tools: tuple[ToolDefinition, ...] = ()
+    structured_output: StructuredOutputSpec | None = None
+    timeout_ms: int = Field(gt=0)
+    maximum_output_tokens: int | None = Field(default=None, ge=1)
+
+
+class FinishReason(StrEnum):
+    STOP = "stop"
+    TOOL_PROPOSAL = "tool_proposal"
+    STRUCTURED_RESPONSE = "structured_response"
+    LENGTH = "length"
+
+
+class UsageMetadata(ContractModel):
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    reported_cost: float | None = Field(default=None, ge=0)
+
+
+class ResourceMetadata(ContractModel):
+    cpu_time_ms: int | None = Field(default=None, ge=0)
+    peak_system_memory_bytes: int | None = Field(default=None, ge=0)
+    peak_gpu_memory_bytes: int | None = Field(default=None, ge=0)
+
+
+class TextPart(ContractModel):
+    kind: Literal["text"] = "text"
+    text: str
+
+
+class ToolCallProposal(ContractModel):
+    kind: Literal["tool_call"] = "tool_call"
+    proposal_id: UUID
+    tool_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
+    arguments: dict[str, JsonValue]
+
+
+class StructuredResponseProposal(ContractModel):
+    kind: Literal["structured"] = "structured"
+    schema_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
+    schema_version: str = Field(min_length=1, max_length=32)
+    payload: JsonValue
+
+
+ResponsePart = Annotated[
+    TextPart | ToolCallProposal | StructuredResponseProposal,
+    Field(discriminator="kind"),
+]
+
+
+class ModelResponse(ContractModel):
+    version: Literal["1"] = CONTRACT_VERSION
+    parts: tuple[ResponsePart, ...]
+    finish_reason: FinishReason
+    usage: UsageMetadata | None = None
+    resources: ResourceMetadata | None = None
+
+
+class ProviderErrorCode(StrEnum):
+    UNAVAILABLE = "unavailable"
+    TIMEOUT = "timeout"
+    INVALID_RESPONSE = "invalid_response"
+    UNSUPPORTED_CAPABILITY = "unsupported_capability"
+    RATE_LIMITED = "rate_limited"
+    INTERNAL = "internal"
+
+
+class ProviderError(ContractModel):
+    """Safe error data. Raw provider messages and exception text are excluded."""
+
+    code: ProviderErrorCode
+    retryable: bool
+    provider_code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+class EventBase(ContractModel):
+    version: Literal["1"] = CONTRACT_VERSION
+    run_id: UUID
+    sequence: int = Field(ge=0)
+
+
+class RunStartedEvent(EventBase):
+    kind: Literal["run_started"] = "run_started"
+    provider_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    model_id: str = Field(min_length=1, max_length=256)
+
+
+class TextDeltaEvent(EventBase):
+    kind: Literal["text_delta"] = "text_delta"
+    text: str
+
+
+class ToolProposalEvent(EventBase):
+    kind: Literal["tool_proposal"] = "tool_proposal"
+    proposal: ToolCallProposal
+
+
+class StructuredProposalEvent(EventBase):
+    kind: Literal["structured_proposal"] = "structured_proposal"
+    proposal: StructuredResponseProposal
+
+
+class UsageEvent(EventBase):
+    kind: Literal["usage"] = "usage"
+    usage: UsageMetadata
+    resources: ResourceMetadata | None = None
+
+
+class CompletedEvent(EventBase):
+    kind: Literal["completed"] = "completed"
+    finish_reason: FinishReason
+
+
+class FailedEvent(EventBase):
+    kind: Literal["failed"] = "failed"
+    error: ProviderError
+
+
+class CancelledEvent(EventBase):
+    kind: Literal["cancelled"] = "cancelled"
+
+
+StreamEvent = Annotated[
+    RunStartedEvent
+    | TextDeltaEvent
+    | ToolProposalEvent
+    | StructuredProposalEvent
+    | UsageEvent
+    | CompletedEvent
+    | FailedEvent
+    | CancelledEvent,
+    Field(discriminator="kind"),
+]
