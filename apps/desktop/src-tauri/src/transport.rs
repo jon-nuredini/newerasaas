@@ -944,8 +944,14 @@ mod tests {
             )
             .await
             .expect("an authorized tenant list must succeed");
-        assert!(records.records.iter().any(|record| record.id == record_a.to_string()));
-        assert!(!records.records.iter().any(|record| record.id == record_b.to_string()));
+        assert!(records
+            .records
+            .iter()
+            .any(|record| record.id == record_a.to_string()));
+        assert!(!records
+            .records
+            .iter()
+            .any(|record| record.id == record_b.to_string()));
 
         let denied = transport
             .read_record(organization_a, record_b)
