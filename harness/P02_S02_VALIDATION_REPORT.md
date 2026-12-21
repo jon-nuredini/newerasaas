@@ -6,7 +6,7 @@
 - **Validation level:** Change / P02-S02 candidate.
 - **Date:** 2026-12-21.
 - **Branch / base:** `codex/p02-intelligence`, accepted main `b46273c3054ca89a228429cea5947929c2a25c8b`.
-- **Source candidate:** Working tree based on S01 accepted candidate `bff8421f4cc60038450400de377231dbb5cc8c71`; final source and handoff hashes will be recorded after publication.
+- **Source candidate:** `b896dc56b539e30a9cc183d7fa6b07cfaed88767`, published to `codex/p02-intelligence`; final documentation handoff hash is pending.
 - **Risk:** R4. The slice crosses model-output validation, business tool authority, P01 authorization, tenant isolation, provider routing and cancellation boundaries.
 - **Summary:** Implemented a bounded provider-independent engine, strict adapter lifecycle validation, trusted correlation registry, versioned read-only tool registry, P01 execution-time authorization, rental and agency synthetic reads, redacted observability and trajectory-evaluation fixtures. No live provider, paid API call, credential, model download or inference runtime was introduced. Deterministic adapter/test evidence is not live-model evidence.
 
@@ -37,8 +37,8 @@
 | Frontend production build | `npm run build` | Exit 0 | PASS | Vite 6.4.6; no frontend source was changed by S02. |
 | Rust regression | `cargo test --locked` | 16 passed, 1 ignored | PASS | The ignored test is the pre-existing opt-in native transport/PostgreSQL integration test, unrelated to backend-only S02 changes. |
 | npm dependency advisory check | `npm audit --audit-level=moderate` | 0 vulnerabilities | PASS | No dependency manifests or lockfiles changed. |
-| Backend dependency audit | Existing dependency set unchanged | Exact CI advisory job pending | NOT_RUN locally | No new dependency was introduced; final current-revision CI remains required. |
-| Exact-revision Windows/Linux CI | Not yet run on final S02 handoff | Pending | BLOCKED | Run after scoped publication; preserve actual job results and run ID. |
+| Backend dependency audit | Locked CI dependency advisory check | PASS | PASS | PostgreSQL security job passed the locked dependency advisory check; local pip-audit was unavailable. |
+| Exact-revision Windows/Linux/PostgreSQL CI | GitHub Actions `50914942563` on source `b896dc56b539e30a9cc183d7fa6b07cfaed88767` | Windows `checks`, Linux `desktop-linux`, and `postgres-security` all passed | PASS | Windows Tauri native build, artifact check and backend suite passed; Linux frontend/Rust builds and tests, advisory checks and artifact check passed; restricted-role PostgreSQL validation and dependency advisory check passed. A Node.js 20 action deprecation warning remains for checkout@v4 and setup-python@v5 running on Node.js 24. |
 
 ## 4. Architecture and evidence boundaries
 

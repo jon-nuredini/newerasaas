@@ -2,7 +2,9 @@
 
 ## Review status
 
-Candidate: pending publication. This package must be updated with the exact source revision, handoff revision, remote branch state and CI run before review starts.
+Source candidate: `b896dc56b539e30a9cc183d7fa6b07cfaed88767`.
+
+Handoff revision: documentation-only descendant of the source candidate; verify the exact published branch head before review.
 
 Branch: `codex/p02-intelligence`
 
@@ -39,7 +41,7 @@ Read actual source and exact diff, not only this summary or the validation repor
 
 The validation report records a full local backend run of 118 passed on PostgreSQL 17.12, a final focused 50-test run, frontend 14 passed, Rust 16 passed with one existing ignored opt-in test, frontend build success and `npm audit` with zero vulnerabilities. Confirm exact-revision CI independently before relying on these results. The test suite includes successful authorized reads for both tenants and both domains, persisted-state checks, foreign-ID non-disclosure, role/entitlement denial, malformed and unsupported proposal denial, direct and indirect injection, database-enforced read-only operations, cancellation/timeout, late result discard, redacted diagnostics, and production archive inspection.
 
-These are implementation-session results until reproduced or otherwise independently assessed. Tool execution uses PostgreSQL `SET TRANSACTION READ ONLY` in addition to the registry's read-only metadata; the regression suite attempts a write from a deliberately misregistered handler and verifies no state change. The scripted provider is deterministic and fake. It does not establish live Cloud/Local model quality, routing, cost, latency or hardware compatibility.
+These are implementation-session results until reproduced or otherwise independently assessed. Exact-head CI run `50914942563` completed successfully against source candidate `b896dc56b539e30a9cc183d7fa6b07cfaed88767`: Windows `checks`, Linux `desktop-linux`, and `postgres-security` all passed. Windows included the native Tauri build, production artifact exclusion check and backend suite; Linux included frontend and Rust tests/builds, npm and Cargo advisory checks, and production artifact exclusion; PostgreSQL CI used restricted application roles and ran the P01 foundation validation plus locked dependency advisory checks. GitHub emitted the existing Node.js 20 action deprecation warning for `actions/checkout@v4` and `actions/setup-python@v5`, which ran on Node.js 24. Tool execution uses PostgreSQL `SET TRANSACTION READ ONLY` in addition to the registry's read-only metadata; the regression suite attempts a write from a deliberately misregistered handler and verifies no state change. The scripted provider is deterministic and fake. It does not establish live Cloud/Local model quality, routing, cost, latency or hardware compatibility.
 
 ## Required reviewer outcome
 

@@ -13,11 +13,11 @@ Accepted main: `b46273c3054ca89a228429cea5947929c2a25c8b`
 
 S01 accepted candidate: `bff8421f4cc60038450400de377231dbb5cc8c71`
 
-S02 source revision: **replace with exact published source commit before review**.
+S02 source revision: `b896dc56b539e30a9cc183d7fa6b07cfaed88767`.
 
-S02 handoff revision: **replace with exact published handoff commit before review**.
+S02 handoff revision: the documentation-only descendant at the published branch head; verify its exact hash and clean remote state before review.
 
-Exact-head CI run: **replace with completed run ID and job results before review**.
+Source exact-revision CI run: `50914942563`, completed successfully. Windows `checks`, Linux `desktop-linux`, and `postgres-security` all passed. Verify the run's tested source hash against `b896dc56b539e30a9cc183d7fa6b07cfaed88767`; also verify CI for the final documentation handoff revision.
 
 Verify branch, ancestry, clean state, remote revision and CI revision yourself. Do not infer them from the handoff.
 
