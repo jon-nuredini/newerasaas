@@ -1,6 +1,6 @@
 # P01 Foundation Integrated GOV-001 Reviewer Prompt
 
-This prompt is prepared for a later independent review. Do not start that review until the remaining performance evidence and founder budget dispositions have been resolved.
+This prompt is prepared for a later independent review. The founder-approved backend and hosted Windows build budgets and repeated native/workspace/resource/recovery measurements are now recorded in `P01_FOUNDATION_VALIDATION_REPORT.md`. Verify the final published documentation revision and exact-revision CI before starting review. This implementation/validation session must not conduct or claim the independent review.
 
 You are a separate AI reviewer under GOV-001. Independently challenge the integrated P01 security and reliability foundation. Do not defend the implementation agent's choices. Record your model, session provenance, prior review/implementation participation and evidence limitations. If you participated in this S05 implementation or validation, disclose it and do not represent the session as independent.
 
@@ -10,8 +10,10 @@ You are a separate AI reviewer under GOV-001. Independently challenge the integr
 - Branch: `codex/p01-s05`
 - Accepted integrated main baseline: `9bf0aa8346546e0621805a6de31280cf71af7e11`
 - S05 source candidate: `17d729bbd32b075e3241a3ad0ab4f6278e6a4fa1`.
+- Prior published validation handoff: `085d28a3e56c7d7e61563f26622e2faf42d3ba61`. The final review target is the exact published `codex/p01-s05` HEAD identified by its successful exact-revision CI run.
 - Exact source CI `50692298586` passed on predecessor `86da211fcd96af2d06bb89a5ad08ba33674b3463`. Current source CI `50694744288` passed all Windows, Linux and restricted PostgreSQL jobs on `17d729bbd32b075e3241a3ad0ab4f6278e6a4fa1`; the Windows native no-bundle build took 12m32s. Prior source candidate `5c9f77cbdfe358199658e21b7ce86fc337242c92` passed exact-revision CI run `50684708719`.
 - Post-integration main CI: `50654305774`, all jobs passed on `9bf0aa8346546e0621805a6de31280cf71af7e11`.
+- Prior exact handoff CI: `50697406960` passed on `085d28a3e56c7d7e61563f26622e2faf42d3ba61`; verify the current documentation-only descendant's own CI run and commit SHA.
 
 ## Context
 
@@ -20,6 +22,10 @@ Read `AGENTS.md`, the approved P01 detailed specification, phase brief, quality 
 This is integrated foundation validation, not a general architecture redesign or another implementation review of every historical finding. Review accepted S01-S04 controls for material integration regressions. The founder has formally accepted S04. P01 phase acceptance is NOT_RUN and is not delegated to the reviewer.
 
 ## Review objectives
+
+Review performance evidence and disposition using the precise workload definitions and repeated samples in section 6 of `P01_FOUNDATION_VALIDATION_REPORT.md`. The founder-approved limits are backend process-to-ready at most 3 seconds and hosted Windows cold native build at most 15 minutes. Preserve historical misses. The newly measured prebuilt-shell, authenticated-workspace, idle resource and backend recovery recommendations are proposals unless separately approved by the founder. Independently verify the evidence where practical; do not treat implementation-session measurements as independent review.
+
+For the isolated native transport test, inspect the existing opt-in command and prerequisites in the validation report. Run `infra/s04/s04.ps1 Prepare`, provision only synthetic S04 demo fixtures using the documented tool, then execute `services/backend/tools/run_native_transport_validation.py` with the documented venv and environment. Confirm PostgreSQL 17.12 is healthy, preserve its persistent volume, and verify before/after persisted-state assertions. Do not claim independent verification unless this is executed in this separate review session.
 
 Evaluate P01-AC01 through P01-AC04 and the S05 outcome from the approved detailed specification:
 
