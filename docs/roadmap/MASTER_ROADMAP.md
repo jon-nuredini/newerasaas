@@ -6,7 +6,7 @@
 **Status:** Founder-approved working baseline; no implementation or phase certification implied  
 **Scope:** New universal, adaptive, agent-native business platform.
 
-**Execution status (2026-12-21):** The founder has accepted P01 FOUNDATION within its approved scope after final separate GOV-001 APPROVE against `bc8012f33daf0f8ed19431a4a261f6fc2ff29c7a`. Main integration and post-integration CI are the immediate closure actions. P02 preparation is authorized after those actions. The P02 phase brief remains proposed, not an approved implementation specification; provider-specific implementation requires the detailed specification and unresolved provider/runtime decisions.
+**Execution status (2026-12-21):** The founder accepted P01 FOUNDATION within its approved scope after final separate GOV-001 APPROVE against `bc8012f33daf0f8ed19431a4a261f6fc2ff29c7a`. It was fast-forward integrated into `main` at `6a4edd37be8f264acd0a584b1b37b320db9d6740`; exact-main CI run `50831611362` passed. P02 preparation is authorized. The P02 phase brief remains proposed, not an approved implementation specification; provider-specific implementation requires the detailed specification and unresolved provider/runtime decisions.
 
 ## 1. Direction
 
