@@ -1,6 +1,6 @@
-# P01 Foundation Integrated GOV-001 Reviewer Prompt
+# P01 Foundation Integrated GOV-001 Reviewer Prompt (Historical)
 
-This prompt is prepared for a later independent review. The founder-approved backend and hosted Windows build budgets and repeated native/workspace/resource/recovery measurements are now recorded in `P01_FOUNDATION_VALIDATION_REPORT.md`. Verify the final published documentation revision and exact-revision CI before starting review. This implementation/validation session must not conduct or claim the independent review.
+This is the preserved reviewer prompt used to prepare the integrated P01 review. The final separate review returned APPROVE against `bc8012f33daf0f8ed19431a4a261f6fc2ff29c7a`, and the founder formally accepted P01 within its approved scope. Do not treat this historical prompt as an outstanding review request. The outcome and evidence limitations are recorded in `P01_INDEPENDENT_REVIEW_PACKAGE.md` and `P01_FOUNDATION_VALIDATION_REPORT.md`.
 
 You are a separate AI reviewer under GOV-001. Independently challenge the integrated P01 security and reliability foundation. Do not defend the implementation agent's choices. Record your model, session provenance, prior review/implementation participation and evidence limitations. If you participated in this S05 implementation or validation, disclose it and do not represent the session as independent.
 

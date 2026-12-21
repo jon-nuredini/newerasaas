@@ -6,6 +6,8 @@
 **Status:** Founder-approved working baseline; no implementation or phase certification implied  
 **Scope:** New universal, adaptive, agent-native business platform.
 
+**Execution status (2026-12-21):** The founder has accepted P01 FOUNDATION within its approved scope after final separate GOV-001 APPROVE against `bc8012f33daf0f8ed19431a4a261f6fc2ff29c7a`. Main integration and post-integration CI are the immediate closure actions. P02 preparation is authorized after those actions. The P02 phase brief remains proposed, not an approved implementation specification; provider-specific implementation requires the detailed specification and unresolved provider/runtime decisions.
+
 ## 1. Direction
 
 Build one model-independent intelligence runtime that learns a company's approved operational context, executes authorized business operations, composes persistent interfaces and proactively identifies meaningful business risks and opportunities. Initial distribution is one Windows desktop app (working baseline); Cloud AI and Local AI and monthly recurring subscription are core product constraints. Web/mobile, additional OS rollouts, payment processor/pricing and fully offline deployment are deferred. See [product scope](../product/PRODUCT_SCOPE.md). The product is not a rental system, a chatbot wrapper or an unrestricted application generator. Rental is the first proving ground; digital agency is an early contrasting domain; retail is a third stress test.

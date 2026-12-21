@@ -2,7 +2,7 @@
 
 ## Purpose and boundary
 
-This package supports the required separate GOV-001 R4 review of the integrated P01 foundation. It is not a phase acceptance, production certification or implementation authorization. The implementation/validation session prepared this package and must not be treated as the independent reviewer.
+This package preserves the evidence used for the separate GOV-001 R4 review of the integrated P01 foundation. The final separate review returned APPROVE; the founder subsequently accepted P01 within its approved scope. It is not production certification. The implementation/validation session prepared this package and must not be treated as the independent reviewer.
 
 ## Exact baseline and slice history
 
@@ -49,4 +49,8 @@ Read `AGENTS.md`, `docs/quality/QUALITY_STRATEGY.md`, `docs/architecture/CORE_CO
 
 Production authentication/credential lifecycle, durable audit retention, future agent execution authorization, distribution hash integrity, same-user/privileged-process/OS compromise limits, unavailable supplementary Daybreak evidence and safe temporary review-directory cleanup remain documented. The founder-approved backend and hosted build budgets are recorded; additional measured-workload recommendations await founder disposition. The reviewer must identify which items are P01 blockers under the approved specification and avoid turning deferred obligations into invented requirements.
 
-The overall status is BLOCKED for phase readiness; individual criteria and tests are reported separately. P01 remains unaccepted. No P02 work is authorized.
+## Final independent review and founder disposition
+
+The final independent GOV-001 review assessed AC01-AC04, QA-01 and the performance gate as PASS and returned APPROVE against handoff `bc8012f33daf0f8ed19431a4a261f6fc2ff29c7a`. The founder formally accepted P01 within its approved scope. QA-01 was resolved by formatting-only commit `1aef188acc32379277600cf1d8db2af8871dce3d`; exact-revision CI run `50820121752` passed on that commit. The handoff revision `bc8012f` is a documentation-only descendant. No mandatory P01 technical blockers remain under the accepted review.
+
+The founder's acceptance record does not provide exact reviewer model/session identifiers or a complete prior-participation statement. Those details remain unavailable and are not inferred here. The review is AI-assisted technical review, not human review, external certification or production security certification. Historical failures, target misses, evidence boundaries, and deferred production obligations above remain unchanged.
