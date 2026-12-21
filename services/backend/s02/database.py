@@ -62,10 +62,14 @@ def set_context(connection, actor=None, organization=None):
 
 
 @contextmanager
-def request_transaction(engine):
+def request_transaction(engine, *, read_only=False):
     with engine.connect() as connection:
         transaction = connection.begin()
         try:
+            if read_only:
+                # Must be the first statement in the transaction. This provides
+                # a database-enforced backstop for model-invoked read tools.
+                connection.exec_driver_sql("SET TRANSACTION READ ONLY")
             set_context(connection)
             yield connection
             transaction.commit()

@@ -6,7 +6,7 @@
 **Status:** Founder-approved working baseline; no implementation or phase certification implied  
 **Scope:** New universal, adaptive, agent-native business platform.
 
-**Execution status (2026-12-21):** The founder accepted P01 FOUNDATION within its approved scope after final separate GOV-001 APPROVE against `bc8012f33daf0f8ed19431a4a261f6fc2ff29c7a`. It was fast-forward integrated into `main` at `6a4edd37be8f264acd0a584b1b37b320db9d6740`; exact-main CI run `50831611362` passed. The founder has authorized P02-S01 and the detailed implementation specification is in [P02_INTELLIGENCE_SPEC.md](P02_INTELLIGENCE_SPEC.md). S01 implementation is on `codex/p02-intelligence`; its change validation passed while separate R4 review is pending. The proposed P02 brief remains the phase-level direction; provider-specific implementation and S02 remain gated as recorded in the detailed specification.
+**Execution status (2026-12-21):** The founder accepted P01 FOUNDATION within its approved scope after final separate GOV-001 APPROVE against `bc8012f33daf0f8ed19431a4a261f6fc2ff29c7a`. It was fast-forward integrated into `main` at `6a4edd37be8f264acd0a584b1b37b320db9d6740`; exact-main CI run `50831611362` passed. P02-S01 candidate `bff8421f4cc60038450400de377231dbb5cc8c71` received separate GOV-001 APPROVE and founder acceptance; exact-revision CI `50839555860` passed. The founder authorized P02-S02 on `codex/p02-intelligence`; its implementation evidence and pending gates are recorded in `harness/P02_S02_VALIDATION_REPORT.md`. P02 remains unaccepted, S02 R4 review remains pending, and no live Cloud/Local provider work is in scope yet.
 
 ## 1. Direction
 

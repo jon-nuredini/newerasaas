@@ -12,6 +12,14 @@ FILES = (
     "s02/database.py",
     "s04/__init__.py",
     "s04/observability.py",
+    "intelligence/__init__.py",
+    "intelligence/contracts.py",
+    "intelligence/protocols.py",
+    "intelligence/observability.py",
+    "intelligence/stream_validation.py",
+    "intelligence/tools.py",
+    "intelligence/business_tools.py",
+    "intelligence/orchestrator.py",
 )
 ENTRY = """from main import app
 import os

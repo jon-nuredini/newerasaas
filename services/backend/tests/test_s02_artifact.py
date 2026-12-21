@@ -21,8 +21,18 @@ def test_s02_07_production_exclusion(tmp_path):
         assert set(archive.namelist()) == set(FILES) | {"__main__.py"}
         assert not any("s02_test_auth" in name for name in archive.namelist())
         assert not any(name.startswith("s04/dev_") for name in archive.namelist())
-        assert not any(name.startswith("intelligence/") for name in archive.namelist())
+        assert {
+            "intelligence/contracts.py",
+            "intelligence/protocols.py",
+            "intelligence/observability.py",
+            "intelligence/stream_validation.py",
+            "intelligence/tools.py",
+            "intelligence/business_tools.py",
+            "intelligence/orchestrator.py",
+        }.issubset(set(archive.namelist()))
+        assert "intelligence/evaluation.py" not in archive.namelist()
         assert not any("tests/fakes/intelligence_provider" in name for name in archive.namelist())
+        assert not any("evaluations/s02_scenarios" in name for name in archive.namelist())
         assert all(b"import jwt" not in archive.read(name) for name in archive.namelist())
         artifact_source = b"\n".join(archive.read(name) for name in archive.namelist())
         assert b"/__development/session" not in artifact_source

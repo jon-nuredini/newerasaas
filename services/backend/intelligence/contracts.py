@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 
 CONTRACT_VERSION = "1"
@@ -66,7 +67,7 @@ class MessageRole(StrEnum):
 class ConversationMessage(ContractModel):
     version: Literal["1"] = CONTRACT_VERSION
     role: MessageRole
-    content: str
+    content: str = Field(max_length=12_000)
     tool_name: str | None = Field(default=None, max_length=128)
 
 
@@ -133,7 +134,16 @@ class ToolCallProposal(ContractModel):
     kind: Literal["tool_call"] = "tool_call"
     proposal_id: UUID
     tool_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
+    tool_schema_version: str = Field(min_length=1, max_length=32)
     arguments: dict[str, JsonValue]
+
+    @field_validator("arguments")
+    @classmethod
+    def bounded_arguments(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 8_192:
+            raise ValueError("tool arguments exceed contract limit")
+        return value
 
 
 class StructuredResponseProposal(ContractModel):
@@ -188,7 +198,7 @@ class RunStartedEvent(EventBase):
 
 class TextDeltaEvent(EventBase):
     kind: Literal["text_delta"] = "text_delta"
-    text: str
+    text: str = Field(max_length=4_000)
 
 
 class ToolProposalEvent(EventBase):

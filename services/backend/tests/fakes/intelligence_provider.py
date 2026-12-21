@@ -121,6 +121,21 @@ class DeterministicFakeProvider:
             )
             return
 
+        # A bounded orchestrator returns verified tool output as a tool message.
+        # The fake then completes without inventing another tool proposal.
+        if any(message.role.value == "tool" for message in request.messages):
+            yield TextDeltaEvent(
+                run_id=request.run_id,
+                sequence=sequence,
+                text="The verified synthetic records are ready.",
+            )
+            yield CompletedEvent(
+                run_id=request.run_id,
+                sequence=sequence + 1,
+                finish_reason=FinishReason.STOP,
+            )
+            return
+
         if self.scenario == FakeScenario.SUCCESS:
             yield TextDeltaEvent(run_id=request.run_id, sequence=sequence, text="Authorized result")
             sequence += 1
@@ -150,6 +165,7 @@ class DeterministicFakeProvider:
             proposal = ToolCallProposal(
                 proposal_id=UUID("00000000-0000-4000-8000-000000000001"),
                 tool_id="rental.assets.find_available",
+                tool_schema_version="1",
                 arguments={"start_date": "2030-12-27", "end_date": "2030-12-31"},
             )
             yield ToolProposalEvent(run_id=request.run_id, sequence=sequence, proposal=proposal)

@@ -49,3 +49,9 @@ Provider-specific implementation remains gated on Cloud provider/account/spend a
 ## 6. Next action
 
 Publish this scoped S01 candidate and run exact-revision CI. Prepare the source diff, ADR-010 and this validation report for a separate GOV-001 reviewer. Do not begin S02 orchestration until S01 R4 review and founder acceptance are recorded.
+
+## 7. Final review and founder acceptance record
+
+The final S01 review candidate was `bff8421f4cc60038450400de377231dbb5cc8c71`, based on source commit `305284e58dc4d8f7fd4818bf6536e7d31fe01bbc`. Exact-revision CI run `50839555860` passed its three jobs. A separate AI session that did not participate in S01 implementation independently executed 12 focused contract and adapter tests and returned GOV-001 **APPROVE**. The review established no blocking findings and recorded two nonblocking S02 obligations: enforce complete stream lifecycle integrity, and preserve trusted backend run-to-correlation mapping. Both obligations are explicitly assigned to S02.
+
+Reviewer provenance available to this repository: separate session; no S01 implementation participation; exact model/build and session identifiers unavailable. Prior P01 review participation was not established in the supplied review record. The review is not human review, external certification or a claim of live AI quality. The founder formally accepts S01 within its approved scope and authorizes S02 implementation. The S01 validation is closed at its slice scope; P02 remains open. The original report above is preserved as historical pre-review evidence.

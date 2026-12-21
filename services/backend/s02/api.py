@@ -46,12 +46,20 @@ def _actor_from_header(authorization, verifier):
     return verifier.verify(token)
 
 
-def authorize_execution(connection, actor, organization_id, permission, entitlements):
+def authorize_execution(
+    connection,
+    actor,
+    organization_id,
+    permission,
+    entitlements,
+    *,
+    entitlement="synthetic_records",
+):
     """Resolve authority twice so committed membership changes before execution deny the operation."""
 
     def has_entitlement():
         try:
-            return entitlements.evaluate(organization_id, "synthetic_records") == "allow"
+            return entitlements.evaluate(organization_id, entitlement) == "allow"
         except Exception:
             return False
 

@@ -26,10 +26,13 @@ Initial backend package: `services/backend/intelligence/`.
 
 - `contracts.py`: versioned Pydantic models for descriptors, messages, requests, responses, proposals, stream events, errors and usage/resource metadata. Unknown fields and unsupported versions fail validation.
 - `protocols.py`: provider adapter and cancellation protocols. Adapters expose normalized events and their declared capabilities; they do not execute tools.
-- `tests/fakes/intelligence_provider.py`: deterministic test adapter only. It is not part of the production source allowlist.
-- Later S02 owns the bounded conversation loop, tool registry, schema revalidation, iteration limits and server-side authorization integration.
+- `stream_validation.py`: validates the complete untrusted adapter lifecycle, including trusted run identity, provider identity, sequence, proposal and terminal ordering.
+- `orchestrator.py`: owns bounded conversation execution, trusted run-to-correlation mapping, provider capability checks and safe terminal outcomes.
+- `tools.py` and `business_tools.py`: trusted typed read-only registry, argument/result validation, execution-time P01 authorization and representative rental/agency synthetic reads.
+- `observability.py`: bounded redacted execution metadata. `evaluation.py` and `tests/evaluations/` provide versioned trajectory-evaluation support and fixtures.
+- `tests/fakes/intelligence_provider.py`: deterministic test adapter only. It and evaluation-only assets are excluded from the production source allowlist; reusable engine modules are included without adding a production conversation endpoint.
 - Later S03/S04 own provider-specific Cloud and Local behavior. Provider SDKs, endpoint formats and runtime details stay behind their adapters.
-- Later S05 owns model discovery/selection and execution lifecycle. S06 owns stricter structured-output validation and compatibility. S07 owns integrated live evidence.
+- Later S05 owns model discovery/selection and user-facing execution management above the bounded per-run lifecycle established in S02. S06 owns stricter structured-output validation and compatibility. S07 owns integrated live evidence.
 
 Contracts carry opaque execution and correlation IDs, not actor tokens, signing material, database credentials or frontend-provided authority. Data routing is explicit and trusted-backend supplied. A Local-only request fails if a Local model cannot execute; it never routes to Cloud automatically. Provider-reported token, cost and resource metadata is untrusted measurement input, not billing truth.
 
@@ -51,7 +54,7 @@ The criterion IDs and required outcomes from the proposed brief are preserved. A
 | Slice | Outcome | Dependencies | Main evidence |
 |---|---|---|---|
 | S01 - Architecture and contracts | Versioned contracts, architecture decision, deterministic fake adapter and focused contract tests. | P01 | Validation of strict schemas, capability mismatch, event ordering, safe errors, cancellation/timeout representations and fake adapter outcomes. |
-| S02 - Bounded conversation engine | Small backend-owned loop, typed read-only tool registry and fake-provider vertical slice. | S01 | Bounded iteration/time, server-side tool schema and authorization checks, positive authorized reads and adversarial no-effect tests. |
+| S02 - Bounded conversation engine | Small backend-owned loop, typed read-only tool registry and deterministic-provider vertical slice. | Accepted S01 | Bounded iteration/time, stream lifecycle and trusted correlation, server-side schemas and authorization, positive authorized reads and adversarial no-effect tests. Implementation evidence is recorded in `harness/P02_S02_VALIDATION_REPORT.md`; R4 independent review and founder acceptance remain separate gates. |
 | S03 - Cloud adapter | One founder-selected Cloud reference adapter. OpenAI is a planning candidate only until credential and paid-use decisions. | S01/S02 and provider decision | Live authorized synthetic read, stream/cancel/error behavior, no frontend credentials, trace and cost accounting. |
 | S04 - Local discovery and execution | Measured Local runtime/model evaluation and adapter, explicit routing and safe lifecycle. Ollama and llama.cpp remain candidates. | S01/S02 and runtime/model/download decisions | Hardware/capability detection, Local-only routing, unavailable endpoint, cancellation, measured quality/resource and no silent Cloud fallback. |
 | S05 - Model selection and execution | Capability-aware discovery, explicit user mode/model selection and bounded run lifecycle. | S03/S04 | Unsupported model/capability refusal, switching behavior, recovery and traceability. |

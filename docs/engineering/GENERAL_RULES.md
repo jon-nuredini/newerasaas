@@ -19,5 +19,14 @@ The founder can approve changes to a proposed plan, not grant the runtime model 
 - For AI, bound tool calls, time, context and retries. Separate plans, proposals, results and committed effects. Distinguish missing evidence from negative evidence, ask only necessary business clarifications, and do not fabricate values or actions. Log redacted trace metadata and actual effects.
 - For data, define units, currency, timezone, reporting periods and state transitions. Use exact monetary arithmetic. Enforce business constraints under concurrency and replay. Protect privacy and test deletion/export according to approved policy. Use synthetic fixtures by default.
 
+## AI execution standard
+- Build useful AI workflows incrementally with simple, composable components and explicit trust boundaries. Keep model interpretation separate from deterministic business rules and authorization.
+- Version and validate model requests, responses, stream events, tool proposals and results. Unknown capabilities and malformed or unsupported proposals fail closed.
+- Bound input, context, output, iterations, tool calls, concurrency and time. Preserve cancellation and safe terminal outcomes.
+- Evaluate execution trajectories, tool arguments, authorization decisions and persisted state, not only final response text. Keep deterministic security assertions independent of model behavior.
+- Record reproducible scenario versions, denominators, failures and relevant provider/model metadata. Treat fake, live Cloud and live Local evidence as distinct.
+- Maintain provider and hardware neutrality in core contracts. Require risk-based independent review for security-critical authority, routing and credential boundaries.
+- These principles align with public guidance on effective, incremental agent systems ([OpenAI practical guide](https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/); [Anthropic Building Effective Agents](https://www.anthropic.com/research/building-effective-agents)). They are adapted project rules, not claims about confidential internal processes.
+
 ## Evolution and conflict handling
 Product documents define intent, decision register tracks status, ADRs record approved technical choices, roadmap sets milestone order, phase specs set acceptance, quality policy applies across all. If a conflict occurs, isolate it and seek explicit resolution before affected work. Update one canonical source, related references and tests after approval. A changed requirement needs a reason, impact review, migration/compatibility plan where relevant, and evidence. Do not silently relax gates or change historical results. The founder welcomes better ideas during development; experiments can fail without being project failures.

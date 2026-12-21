@@ -35,3 +35,13 @@ R4 review is required for changes that affect tool authority, credential/data ro
 ## Revision history
 
 - 2026-12-21: Founder authorized P02-S01 architecture and contract implementation. No Cloud or Local provider was selected for implementation, and no paid usage, credential provisioning, runtime install or model download was authorized.
+
+## P02-S02 refinement - bounded execution and tool authority
+
+The founder authorized S02 after recording S01 acceptance. Keep the modular monolith and the provider adapter contract above. Add a small backend-owned orchestration layer rather than a third-party agent framework. The orchestrator owns run IDs, correlation, limits and terminal outcomes; the adapter owns only provider communication and untrusted normalized events.
+
+Validate every adapter event against the versioned contract and lifecycle: initial run start, exact run/provider/model identity, contiguous sequence, unambiguous proposal, valid terminal reason and no event after terminal. A proposal is only a candidate. The orchestrator buffers it and waits for the provider stream to terminate normally before resolving the server-owned tool registry. It then validates the versioned schema and rechecks P01 identity, membership, role and entitlement at tool execution. Only typed read-only tools may be registered. Verified results are size-limited before being returned to the model.
+
+Correlation is created by trusted backend context and held in a bounded, thread-safe run-to-correlation registry that is removed on every completion or failure path. Provider event IDs cannot replace it. Execution limits are trusted configuration and cannot be changed by model output. Diagnostics include bounded metadata only and reuse P01 redaction.
+
+The production source archive includes the reusable contracts, adapter protocol, stream validator, orchestrator and typed tools. It excludes test adapters, synthetic evaluation datasets and evaluation helpers. This packaging does not add a production conversation endpoint or production authentication path. Live providers and model execution remain gated to S03/S04 decisions. Tool authority, provider output validation and data routing remain R4 and require separate GOV-001 review of S02 implementation evidence before readiness or S03 progression.
