@@ -2,6 +2,9 @@
 
 import asyncio
 import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -89,3 +92,20 @@ def test_reset_budget_is_explicit_and_does_not_remove_credential(tmp_path):
     store.reset_budget()
     assert store.budget_snapshot()["requests_reserved"] == 0
     assert store.load_credential() == "synthetic-cloud-credential-only"
+
+
+def test_documented_credential_cli_status_runs_from_clean_working_directory(tmp_path):
+    environment = os.environ.copy()
+    environment["LOCALAPPDATA"] = str(tmp_path / "local-app-data")
+    script = Path(__file__).resolve().parents[1] / "tools" / "manage_s03_cloud_credential.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "status"],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    assert "Development credential configured: no" in result.stdout
+    assert "0 requests" in result.stdout
