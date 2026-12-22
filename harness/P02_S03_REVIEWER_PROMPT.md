@@ -1,0 +1,15 @@
+# P02-S03 Independent GOV-001 Security Review
+
+You are a separate AI security reviewer. Do not defend the implementation. First disclose your model, session provenance, and whether you participated in S03 implementation, remediation, tests or validation. Participation in this S03 work disqualifies the reviewer. Prior P01/S02 review participation is permitted and must be disclosed.
+
+Review the exact published S03 source revision `9e31de024b7b7a01a9c42c1ce3dadc9637a6336e` and the published review handoff recorded in `P02_S03_INDEPENDENT_REVIEW_PACKAGE.md` on `codex/p02-intelligence`. Verify ancestry and inspect CI run `51161422544`; GitHub reported an account payment/spending-limit restriction and did not start any job. Do not represent that run as a test failure or pass. Accepted main baseline is `b46273c3054ca89a228429cea5947929c2a25c8b`; accepted S02 baseline is `566dc63a1d36f39db7f66e79d7801ec4178be4b1`. The implementation-session baseline records 142 backend tests, 17 frontend tests, and 18 Rust tests passed with one opt-in native integration test ignored; independently reproduce focused tests and inspect hosted CI after the account restriction is resolved rather than treating these counts as independent evidence.
+
+Read the package, validation report, P02 specification, ADR-010 and ADR-011, then inspect actual source, tests, manifests, production artifact and runtime evidence. Do not rely on the implementation report's verdict.
+
+Challenge provider request and SSE translation, credential confidentiality and process boundaries, Cloud data routing, tool proposal validation, prompt injection, server authorization, restricted PostgreSQL and tenant isolation, native TLS identity, IPC restrictions, cancellation/deadline/resource containment, frontend event/stale-context behavior, safe failure handling, production exclusion, dependency/CI integrity and regressions to accepted P01/S02 controls. The package identifies exact code paths and proposed focused commands.
+
+Require meaningful positive and negative evidence. Independently run deterministic adapter and frontend tests and actual restricted-role PostgreSQL tests where possible. Treat HTTPX `MockTransport` as mocked provider evidence, not live AI. Do not claim Albanian/business model reliability, actual provider billing behavior, or native live-provider execution without performing those tests. Paid provider calls are not authorized by the current review handoff; do not create credentials or make external requests.
+
+Distinguish actual live Cloud validation from deferred S03 acceptance work. Determine whether the code is safe and ready for founder-approved live synthetic trials. Identify residual risks and any requirement-level blockers. Do not authorize S04, merge branches, or claim founder acceptance.
+
+Return an explicit GOV-001 verdict: APPROVE, REQUIRE CHANGES, REJECT or BLOCKED. For each finding give ID, severity, source location, reproducible failure mechanism, impact, minimum correction, evidence, and blocking status. Disclose provenance and review limitations. Do not mark findings VERIFIED CLOSED unless the governance conditions are met.
