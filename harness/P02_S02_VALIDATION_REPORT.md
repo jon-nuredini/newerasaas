@@ -2,11 +2,11 @@
 
 ## 1. Decision
 
-- **Verdict:** BLOCKED for S02 readiness pending exact-revision CI, separate GOV-001 R4 review and founder acceptance. Executed change checks listed below PASS.
+- **Verdict:** BLOCKED for S02 readiness pending exact-revision CI, separate focused GOV-001 re-review and founder acceptance. Executed local checks listed below PASS.
 - **Validation level:** Change / P02-S02 candidate.
 - **Date:** 2026-12-21.
 - **Branch / base:** `codex/p02-intelligence`, accepted main `b46273c3054ca89a228429cea5947929c2a25c8b`.
-- **Source candidate:** `b896dc56b539e30a9cc183d7fa6b07cfaed88767`, published to `codex/p02-intelligence`; final documentation handoff hash is pending.
+- **Source candidate:** `2c53173ed3516be12798045e052529f738256333` (focused F01/F02 remediation, published to `codex/p02-intelligence`); documentation handoff and exact-revision CI are pending.
 - **Risk:** R4. The slice crosses model-output validation, business tool authority, P01 authorization, tenant isolation, provider routing and cancellation boundaries.
 - **Summary:** Implemented a bounded provider-independent engine, strict adapter lifecycle validation, trusted correlation registry, versioned read-only tool registry, P01 execution-time authorization, rental and agency synthetic reads, redacted observability and trajectory-evaluation fixtures. No live provider, paid API call, credential, model download or inference runtime was introduced. Deterministic adapter/test evidence is not live-model evidence.
 
@@ -15,7 +15,7 @@
 | Requirement | Expected outcome | Evidence | Status |
 |---|---|---|---|
 | S01 acceptance prerequisite | Record the accepted reviewed S01 candidate, exact CI, separate reviewer and founder decision | `P02_S01_VALIDATION_REPORT.md` and `FOUNDER_APPROVALS.md` | PASS |
-| Stream lifecycle integrity | Validate initial event, run/provider/model identity, sequence, proposal ordering, one terminal, no post-terminal events and incomplete streams; never dispatch on an invalid/incomplete proposal | `tests/test_s02_orchestration.py` adversarial stream cases | PASS |
+| Stream lifecycle integrity | Validate initial event, run/provider/model identity, sequence, proposal ordering, one terminal, no post-terminal events and incomplete streams; bounded cancellation and cleanup, retain capacity accounting for unfinished adapter work and never dispatch late proposals | Original lifecycle tests plus cancellation-resistant timeout, explicit cancellation, cleanup-stall, capacity exhaustion and recovery regression tests | PASS, pending independent verification |
 | Trusted correlation | Correlation is backend-originated, stable for run/model/tool/error events, isolated across concurrent runs and cleaned up | Interleaved run test and registry cleanup assertion | PASS |
 | Tool authority | Trusted allowlist, strict argument/result schemas and versions, read-only registration, unknown tool rejection and no model-controlled identity/tenant/role/entitlement | Unit and orchestration negative cases | PASS |
 | P01 authorization and tenant isolation | Recheck role and entitlement at dispatch; restricted PostgreSQL application role returns only authorized rows in both tenants/domains; foreign identifiers return no data | Actual PostgreSQL 17.12 tests, authorized positive reads and state assertions | PASS |
@@ -23,7 +23,7 @@
 | Bounded lifecycle | Enforce input, output, context, event, iteration, tool-call, concurrency and time limits; cancellation, timeout and late results terminate safely | Focused async timeout/cancel and repeated-proposal tests | PASS |
 | Observability | Correlated metadata remains useful; prompts, result payloads, seeded secret and exception text are absent from diagnostics | Redaction tests in `test_s02_orchestration.py` | PASS |
 | Production artifact separation | Include reusable engine source modules; exclude fake adapters, scenario fixtures and evaluation-only module; do not add a production conversation route/auth path | `test_s02_artifact.py` builds and inspects the production archive | PASS |
-| Evaluation foundation | Versioned scenarios contain trusted context, permitted/prohibited tools, argument constraints, authorization expectation, state invariant and execution budget; trace checks tool trajectory and lifecycle | `tests/evaluations/s02_scenarios.json` and evaluation tests | PASS |
+| Evaluation foundation | Every declared assertion is evaluated against trusted evidence or receives a non-passing missing, unsupported or invalid result; verify tool, argument, authorization, prohibited-effect, state, timing and correlation expectations | Typed evidence contract, fail-closed evaluator tests and 22-entry catalog assertion compatibility test | PASS, pending independent verification |
 | Live Cloud/Local quality, provider credentials, cost or hardware inference behavior | No live integration is authorized in S02; deterministic fake cannot establish these outcomes | No live-provider tests run | N/A for S02; later P02 obligations |
 | Independent R4 review and founder acceptance | Separate reviewer inspects exact published implementation and evidence, then founder decides | Pending | BLOCKED |
 
@@ -38,7 +38,33 @@
 | Rust regression | `cargo test --locked` | 16 passed, 1 ignored | PASS | The ignored test is the pre-existing opt-in native transport/PostgreSQL integration test, unrelated to backend-only S02 changes. |
 | npm dependency advisory check | `npm audit --audit-level=moderate` | 0 vulnerabilities | PASS | No dependency manifests or lockfiles changed. |
 | Backend dependency audit | Locked CI dependency advisory check | PASS | PASS | PostgreSQL security job passed the locked dependency advisory check; local pip-audit was unavailable. |
-| Exact-revision Windows/Linux/PostgreSQL CI | GitHub Actions `50914942563` on source `b896dc56b539e30a9cc183d7fa6b07cfaed88767` | Windows `checks`, Linux `desktop-linux`, and `postgres-security` all passed | PASS | Windows Tauri native build, artifact check and backend suite passed; Linux frontend/Rust builds and tests, advisory checks and artifact check passed; restricted-role PostgreSQL validation and dependency advisory check passed. A Node.js 20 action deprecation warning remains for checkout@v4 and setup-python@v5 running on Node.js 24. |
+| Prior exact-revision CI | GitHub Actions `50914942563` on `b896dc56b539e30a9cc183d7fa6b07cfaed88767`; handoff run `50919413270` on `963e22df3f4b964dbbdb50bf5d2ca0a41f2d7903` | Both prior revisions passed Windows, Linux and PostgreSQL jobs | PASS, historical | These results predate the F01/F02 source correction and do not validate it. |
+| F01/F02 exact-revision Windows/Linux/PostgreSQL CI | Pending for source `2c53173ed3516be12798045e052529f738256333` and final docs handoff | Not run yet | BLOCKED | Run on the published final handoff before independent review. |
+
+## 7. Focused F01/F02 remediation evidence
+
+### Baseline reproductions
+
+- F01 was reproduced from reviewed baseline `963e22df3f4b964dbbdb50bf5d2ca0a41f2d7903` with a deterministic adapter that catches cancellation and waits on a release event. With a 25 ms model deadline, the pending stream read was still pending at 80 ms. The probe then released and awaited the task so no background work was left behind.
+- F02 was reproduced by evaluating a denied scenario with a declared unsupported argument assertion and an incomplete two-event trace. The reviewed evaluator returned `passed=True` without authorization, argument or state evidence.
+
+### F01 correction
+
+`stream_validation.py` now bounds adapter cancellation cleanup and iterator closure. A task that remains pending after the cleanup grace is retained by a per-orchestrator `AdapterWorkTracker`, which stores only task references and removes them on completion while consuming late exceptions. The default maximum is two unfinished adapter tasks. At capacity, a new model stream fails closed with `adapter_capacity_exhausted`. The run's terminal outcome and correlation mapping end independently of resistant adapter cleanup. Late proposals and results cannot return to the completed orchestration loop or trigger tool dispatch.
+
+The focused tests cover cooperative timeout, cancellation-resistant timeout, explicit cancellation, stalled iterator cleanup, one terminal event, late completion, capacity exhaustion, correlation cleanup, and recovery after the adapter eventually completes. The focused suite passed 56 tests; the full backend suite passed 124 tests on PostgreSQL 17.12.
+
+In-process Python cannot forcibly terminate an arbitrary cancellation-resistant coroutine or blocking provider call. An unfinished task remains accounted for and may retain provider coroutine frame data until it exits. Repeated resistant work exhausts bounded capacity and causes safe rejection. Subprocess isolation or provider-specific transport termination remains a later requirement only if stronger hard-stop guarantees are required; it was not introduced here.
+
+### F02 correction
+
+`evaluation.py` now requires scoped `EvaluationEvidence` for a passing result and records passed, failed, missing, unsupported and invalid assertions separately. It validates execution status/order/correlation, permitted and prohibited tool execution, proposed/validated/dispatched arguments, authorization outcomes, prohibited effects, before/after state digests, execution duration, trusted organization source and observed tenant/domain record scopes. Malformed or absent required evidence cannot pass. Unsupported constraints are explicitly reported; evidence is not written to general diagnostics.
+
+The catalog has 22 scenarios. All 22 use assertion forms supported by the evaluator; zero assertion forms are unsupported. No live-model trials or per-scenario runtime outcomes are claimed. Scenarios without trusted execution evidence remain unevaluated and cannot pass. The new positive test passes with complete trusted evidence; negative cases cover missing, malformed, contradictory, unexpected-authority, unexecuted authorized operation, changed state, unsupported assertions and mismatched tool trajectory.
+
+### Disposition
+
+F01 and F02 are implemented and locally runtime-tested, pending focused independent GOV-001 verification. Neither finding is marked `VERIFIED CLOSED`. S02 acceptance remains pending.
 
 ## 4. Architecture and evidence boundaries
 

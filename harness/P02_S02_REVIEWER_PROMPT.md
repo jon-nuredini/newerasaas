@@ -13,11 +13,13 @@ Accepted main: `b46273c3054ca89a228429cea5947929c2a25c8b`
 
 S01 accepted candidate: `bff8421f4cc60038450400de377231dbb5cc8c71`
 
-S02 source revision: `b896dc56b539e30a9cc183d7fa6b07cfaed88767`.
+S02 original source: `b896dc56b539e30a9cc183d7fa6b07cfaed88767`.
+
+F01/F02 remediation source: `2c53173ed3516be12798045e052529f738256333`.
 
 S02 handoff revision: the documentation-only descendant at the published branch head; verify its exact hash and clean remote state before review.
 
-Source exact-revision CI run: `50914942563`, completed successfully. Windows `checks`, Linux `desktop-linux`, and `postgres-security` all passed. Verify the run's tested source hash against `b896dc56b539e30a9cc183d7fa6b07cfaed88767`; also verify CI for the final documentation handoff revision.
+Prior source CI `50914942563` and prior handoff CI `50919413270` passed on their recorded revisions. The F01/F02 remediation candidate still requires exact-revision CI. Verify current branch head, remote state and completed CI for both the remediation source and final handoff before reviewing.
 
 Verify branch, ancestry, clean state, remote revision and CI revision yourself. Do not infer them from the handoff.
 
@@ -43,6 +45,8 @@ Inspect the exact source diff against the accepted S01 candidate and actual test
 8. Production package: engine modules included as intended, fake providers, test-only routes, credentials and scenario/evaluation assets excluded; no accidental production authentication or route.
 9. Evaluation integrity: inspect tests for vacuous reject-all success, mocked authorization, missing positive controls, unobserved effects and claims that catalog entries equal executed trials.
 10. Regressions to accepted S01/P01 contracts and the precise S02 scope.
+11. F01 reproduction and fix: cancellation-resistant async iterator, bounded cleanup, task containment capacity, safe exhaustion, late events/results/exceptions, correlation cleanup, one terminal result, and recovery after unfinished work completes.
+12. F02 reproduction and fix: all declared evaluation assertions, trusted run/correlation and authorization evidence, proposed/validated/dispatched argument consistency, prohibited effects, persisted state snapshots, elapsed-time bounds, unsupported/malformed inputs and fail-closed outcome semantics.
 
 Use actual PostgreSQL 17.12 and restricted application credentials where practical. Reproduce positive reads for both tenants/domains and state-preserving denials. Do not modify tracked files, commit, push, merge or begin S03.
 

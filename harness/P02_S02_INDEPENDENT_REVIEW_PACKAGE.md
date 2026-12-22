@@ -2,7 +2,7 @@
 
 ## Review status
 
-Source candidate: `b896dc56b539e30a9cc183d7fa6b07cfaed88767`.
+Source candidate: `2c53173ed3516be12798045e052529f738256333` (focused F01/F02 remediation).
 
 Handoff revision: documentation-only descendant of the source candidate; verify the exact published branch head before review.
 
@@ -41,8 +41,17 @@ Read actual source and exact diff, not only this summary or the validation repor
 
 The validation report records a full local backend run of 118 passed on PostgreSQL 17.12, a final focused 50-test run, frontend 14 passed, Rust 16 passed with one existing ignored opt-in test, frontend build success and `npm audit` with zero vulnerabilities. Confirm exact-revision CI independently before relying on these results. The test suite includes successful authorized reads for both tenants and both domains, persisted-state checks, foreign-ID non-disclosure, role/entitlement denial, malformed and unsupported proposal denial, direct and indirect injection, database-enforced read-only operations, cancellation/timeout, late result discard, redacted diagnostics, and production archive inspection.
 
-These are implementation-session results until reproduced or otherwise independently assessed. Exact-head CI run `50914942563` completed successfully against source candidate `b896dc56b539e30a9cc183d7fa6b07cfaed88767`: Windows `checks`, Linux `desktop-linux`, and `postgres-security` all passed. Windows included the native Tauri build, production artifact exclusion check and backend suite; Linux included frontend and Rust tests/builds, npm and Cargo advisory checks, and production artifact exclusion; PostgreSQL CI used restricted application roles and ran the P01 foundation validation plus locked dependency advisory checks. GitHub emitted the existing Node.js 20 action deprecation warning for `actions/checkout@v4` and `actions/setup-python@v5`, which ran on Node.js 24. Tool execution uses PostgreSQL `SET TRANSACTION READ ONLY` in addition to the registry's read-only metadata; the regression suite attempts a write from a deliberately misregistered handler and verifies no state change. The scripted provider is deterministic and fake. It does not establish live Cloud/Local model quality, routing, cost, latency or hardware compatibility.
+These are implementation-session results until reproduced or otherwise independently assessed. Source CI `50914942563` passed all three jobs against the original implementation candidate `b896dc56b539e30a9cc183d7fa6b07cfaed88767`; handoff CI `50919413270` passed all three jobs against documentation commit `963e22df3f4b964dbbdb50bf5d2ca0a41f2d7903`. The new F01/F02 source revision `2c53173ed3516be12798045e052529f738256333` requires its own exact-revision CI before review. Local revalidation after remediation: focused suite 56 passed; full backend suite 124 passed on PostgreSQL 17.12, with one existing Starlette/httpx deprecation warning. The source CI runs included Windows native build, artifact exclusion, Linux frontend/Rust/advisory checks and restricted-role PostgreSQL integration. GitHub emitted the existing Node.js 20 action deprecation warning for checkout@v4 and setup-python@v5, which ran on Node.js 24. The original independent findings are preserved as blocking until this correction is independently verified.
+
+F01 reproduction against `963e22d`: a cancellation-resistant adapter stayed pending at 80 ms despite a 25 ms stream deadline. F02 reproduction against `963e22d`: a denied scenario with a declared unsupported argument assertion and incomplete trace returned `passed=True`. The implementation-session corrections and evidence are recorded in the validation report. These reproductions and correction tests are not independent review evidence. The scripted provider remains deterministic and fake; no live Cloud/Local model quality, routing, cost, latency or hardware compatibility is established.
 
 ## Required reviewer outcome
 
 Return an explicit GOV-001 verdict: APPROVE, REQUIRE CHANGES, REJECT or BLOCKED. For each finding, provide severity, source location, concrete failure mechanism, reproducible evidence, impact, minimum correction and blocking status. Disclose reviewer session/model provenance, prior participation and limits. Do not mark S02 accepted, authorize S03, claim human certification or represent deterministic tests as live AI evidence.
+
+### Required focused re-review of P02-S02-F01 and P02-S02-F02
+
+- F01: independently inspect the cancellation-resistant adapter path, bounded cleanup and iterator closure, unfinished-task capacity accounting, capacity exhaustion, correlation cleanup, late exception handling and no late tool dispatch. Reproduce timeout and explicit cancellation with deterministic synchronization. Confirm eventual task completion frees capacity and a healthy later run succeeds.
+- F02: independently inspect scenario assertions against `EvaluationEvidence`. Challenge missing/invalid/unsupported evidence, tool argument phase mismatches, authorization grants/denials, unauthorized execution, prohibited effects, state digests, timing, tenant/domain scope and trusted run/correlation mapping. Confirm no scenario can pass from terminal status alone or from an incomplete trace.
+- Verify the 22 cataloged scenario assertion shapes are either evaluated or explicitly non-passing as missing/unsupported. Do not count them as live model trials.
+- Confirm previous S01/S02 evidence and the separate implementation/review/founder acceptance boundaries remain accurate.
