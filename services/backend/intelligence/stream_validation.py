@@ -54,6 +54,7 @@ class AdapterWorkTracker:
         if maximum_unfinished <= 0:
             raise ValueError("maximum_unfinished must be positive")
         self.maximum_unfinished = maximum_unfinished
+        self._active: set[asyncio.Task] = set()
         self._unfinished: set[asyncio.Task] = set()
         self._generation = 0
 
@@ -65,9 +66,22 @@ class AdapterWorkTracker:
     def generation(self) -> int:
         return self._generation
 
-    def ensure_capacity(self) -> None:
-        if len(self._unfinished) >= self.maximum_unfinished:
+    @property
+    def active_count(self) -> int:
+        return len(self._active)
+
+    def start(self, awaitable) -> asyncio.Task:
+        # No await occurs between admission and registration, so concurrent
+        # executions cannot all observe the same free slot.
+        if len(self._active) >= self.maximum_unfinished:
+            close = getattr(awaitable, "close", None)
+            if close is not None:
+                close()
             raise AdapterWorkCapacityExhausted
+        task = asyncio.create_task(awaitable)
+        self._active.add(task)
+        task.add_done_callback(self._finished)
+        return task
 
     def contain(self, task: asyncio.Task) -> None:
         if task.done():
@@ -76,9 +90,12 @@ class AdapterWorkTracker:
         if task not in self._unfinished:
             self._unfinished.add(task)
             self._generation += 1
-            task.add_done_callback(self._finished)
 
     def _finished(self, task: asyncio.Task) -> None:
+        self.finish(task)
+
+    def finish(self, task: asyncio.Task) -> None:
+        self._active.discard(task)
         self._unfinished.discard(task)
         self._consume(task)
 
@@ -104,8 +121,7 @@ async def _next_event(
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise StreamTimedOut
-    unfinished_work.ensure_capacity()
-    event_task = asyncio.create_task(iterator.__anext__())
+    event_task = unfinished_work.start(iterator.__anext__())
     cancel_task = asyncio.create_task(_poll_cancellation(cancellation))
     try:
         done, _ = await asyncio.wait(
@@ -128,6 +144,8 @@ async def _next_event(
             # Consume an exception even when cancellation or timeout won the race.
             with contextlib.suppress(BaseException):
                 event_task.exception()
+        if event_task.done():
+            unfinished_work.finish(event_task)
         if not cancel_task.done():
             cancel_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

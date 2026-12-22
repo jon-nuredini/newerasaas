@@ -56,6 +56,7 @@ from intelligence.tools import (
     ToolSpec,
     TrustedExecutionContext,
 )
+from intelligence.stream_validation import AdapterWorkCapacityExhausted, AdapterWorkTracker
 from s02_test_auth.entitlements import EntitlementDecision, MockEntitlementEvaluator
 from tests.conftest import ACTOR_A, ACTOR_B, ORG_A, ORG_B
 
@@ -565,6 +566,26 @@ def test_timeout_stops_waiting_adapter_and_cleans_correlation_mapping(engine):
     assert terminal_status(events) == ExecutionStatus.TIMED_OUT
     assert events[-1].error_code == "model_timeout"
     assert correlations.active_count == 0
+
+
+def test_unfinished_adapter_capacity_is_reserved_atomically_and_released_on_completion():
+    async def run():
+        release = asyncio.Event()
+        tracker = AdapterWorkTracker(maximum_unfinished=1)
+        task = tracker.start(release.wait())
+        tracker.contain(task)
+        assert tracker.active_count == 1
+        assert tracker.unfinished_count == 1
+        with pytest.raises(AdapterWorkCapacityExhausted):
+            tracker.start(release.wait())
+        assert tracker.active_count == 1
+        release.set()
+        await task
+        await asyncio.sleep(0)
+        assert tracker.active_count == 0
+        assert tracker.unfinished_count == 0
+
+    asyncio.run(run())
 
 
 def test_cancellation_resistant_adapter_times_out_logically_and_is_accounted_until_exit(engine):

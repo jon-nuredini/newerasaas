@@ -100,7 +100,7 @@ class ExecutionLimits:
     output_characters: int = 12_000
     maximum_stream_events_per_turn: int = 256
     maximum_concurrent_runs: int = 4
-    maximum_unfinished_adapter_tasks: int = 2
+    maximum_unfinished_adapter_tasks: int = 4
 
     def __post_init__(self) -> None:
         values = (
