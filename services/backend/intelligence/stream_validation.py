@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -56,21 +56,26 @@ class AdapterWorkTracker:
         self.maximum_unfinished = maximum_unfinished
         self._active: set[asyncio.Task] = set()
         self._unfinished: set[asyncio.Task] = set()
-        self._generation = 0
+        self._completion_callbacks: dict[asyncio.Task, Callable[[asyncio.Task], bool | None]] = {}
 
     @property
     def unfinished_count(self) -> int:
         return len(self._unfinished)
 
     @property
-    def generation(self) -> int:
-        return self._generation
-
-    @property
     def active_count(self) -> int:
         return len(self._active)
 
-    def start(self, awaitable) -> asyncio.Task:
+    @property
+    def has_capacity(self) -> bool:
+        return len(self._active) < self.maximum_unfinished
+
+    def start(
+        self,
+        awaitable,
+        *,
+        on_complete: Callable[[asyncio.Task], bool | None] | None = None,
+    ) -> asyncio.Task:
         # No await occurs between admission and registration, so concurrent
         # executions cannot all observe the same free slot.
         if len(self._active) >= self.maximum_unfinished:
@@ -80,7 +85,33 @@ class AdapterWorkTracker:
             raise AdapterWorkCapacityExhausted
         task = asyncio.create_task(awaitable)
         self._active.add(task)
+        if on_complete is not None:
+            self._completion_callbacks[task] = on_complete
         task.add_done_callback(self._finished)
+        return task
+
+    def replace(
+        self,
+        previous: asyncio.Task,
+        awaitable,
+        *,
+        on_complete: Callable[[asyncio.Task], bool | None] | None = None,
+    ) -> asyncio.Task:
+        """Transfer one reserved capacity slot without an untracked gap."""
+        if previous not in self._active:
+            close = getattr(awaitable, "close", None)
+            if close is not None:
+                close()
+            raise AdapterWorkCapacityExhausted
+        task = asyncio.create_task(awaitable)
+        self._active.discard(previous)
+        self._unfinished.discard(previous)
+        self._completion_callbacks.pop(previous, None)
+        self._active.add(task)
+        if on_complete is not None:
+            self._completion_callbacks[task] = on_complete
+        task.add_done_callback(self._finished)
+        self._consume(previous)
         return task
 
     def contain(self, task: asyncio.Task) -> None:
@@ -89,14 +120,20 @@ class AdapterWorkTracker:
             return
         if task not in self._unfinished:
             self._unfinished.add(task)
-            self._generation += 1
 
     def _finished(self, task: asyncio.Task) -> None:
-        self.finish(task)
+        callback = self._completion_callbacks.pop(task, None)
+        retain = False
+        if callback is not None:
+            with contextlib.suppress(BaseException):
+                retain = callback(task) is True
+        if task in self._active and not retain:
+            self.finish(task)
 
     def finish(self, task: asyncio.Task) -> None:
         self._active.discard(task)
         self._unfinished.discard(task)
+        self._completion_callbacks.pop(task, None)
         self._consume(task)
 
     @staticmethod
@@ -112,16 +149,96 @@ async def _poll_cancellation(token: CancellationToken) -> None:
         await asyncio.sleep(0.02)
 
 
+class _AdapterIteratorLifecycle:
+    """Own one iterator's retrieval and cleanup lifecycle within tracker capacity."""
+
+    def __init__(self, iterator, work: AdapterWorkTracker):
+        self.iterator = iterator
+        self.work = work
+        self.retrieval: asyncio.Task | None = None
+        self.close_requested = False
+        self.cleanup_started = False
+
+    def start_retrieval(self) -> asyncio.Task:
+        if self.retrieval is not None:
+            if not self.retrieval.done():
+                raise RuntimeError("iterator retrieval is already active")
+            task = self.work.replace(
+                self.retrieval,
+                self.iterator.__anext__(),
+                on_complete=self._retrieval_completed,
+            )
+        else:
+            task = self.work.start(
+                self.iterator.__anext__(), on_complete=self._retrieval_completed
+            )
+        self.retrieval = task
+        return task
+
+    def _retrieval_completed(self, task: asyncio.Task) -> bool:
+        if self.close_requested:
+            self._start_cleanup(replace=task)
+            return False
+        self.retrieval = task
+        return True
+
+    def _start_cleanup(self, *, replace: asyncio.Task | None = None) -> asyncio.Task | None:
+        if self.cleanup_started:
+            return None
+        self.cleanup_started = True
+        close = getattr(self.iterator, "aclose", None)
+        if close is None:
+            if replace is not None:
+                self.work.finish(replace)
+            self.retrieval = None
+            return None
+        try:
+            close_awaitable = close()
+        except BaseException:
+            if replace is not None:
+                self.work.finish(replace)
+            self.retrieval = None
+            return None
+        try:
+            if replace is not None:
+                task = self.work.replace(replace, close_awaitable)
+            else:
+                task = self.work.start(close_awaitable)
+        except AdapterWorkCapacityExhausted:
+            self.cleanup_started = False
+            return None
+        self.retrieval = None
+        return task
+
+    async def close(self) -> None:
+        self.close_requested = True
+        retrieval = self.retrieval
+        if retrieval is not None and not retrieval.done():
+            self.work.contain(retrieval)
+            return
+
+        cleanup = self._start_cleanup(replace=retrieval)
+        if cleanup is None:
+            return
+        done, _ = await asyncio.wait({cleanup}, timeout=0.05)
+        if not done:
+            cleanup.cancel()
+            done, _ = await asyncio.wait({cleanup}, timeout=0.05)
+            if not done:
+                self.work.contain(cleanup)
+        if cleanup.done():
+            self.work.finish(cleanup)
+
+
 async def _next_event(
-    iterator,
+    lifecycle: _AdapterIteratorLifecycle,
     cancellation: CancellationToken,
     deadline: float,
-    unfinished_work: AdapterWorkTracker,
 ):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise StreamTimedOut
-    event_task = unfinished_work.start(iterator.__anext__())
+    event_task = lifecycle.start_retrieval()
     cancel_task = asyncio.create_task(_poll_cancellation(cancellation))
     try:
         done, _ = await asyncio.wait(
@@ -139,13 +256,11 @@ async def _next_event(
             event_task.cancel()
             done, _ = await asyncio.wait({event_task}, timeout=0.05)
             if not done:
-                unfinished_work.contain(event_task)
+                    lifecycle.work.contain(event_task)
         elif not event_task.cancelled():
             # Consume an exception even when cancellation or timeout won the race.
             with contextlib.suppress(BaseException):
                 event_task.exception()
-        if event_task.done():
-            unfinished_work.finish(event_task)
         if not cancel_task.done():
             cancel_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -170,8 +285,10 @@ async def validated_adapter_stream(
     """
 
     unfinished_work = unfinished_work or AdapterWorkTracker(maximum_unfinished=1)
+    if not unfinished_work.has_capacity:
+        raise StreamValidationError("adapter_capacity_exhausted")
     iterator = adapter.stream(request, cancellation).__aiter__()
-    cleanup_generation = unfinished_work.generation
+    lifecycle = _AdapterIteratorLifecycle(iterator, unfinished_work)
     deadline = time.monotonic() + timeout_ms / 1000
     expected_sequence = 0
     event_count = 0
@@ -184,7 +301,7 @@ async def validated_adapter_stream(
             if cancellation.is_cancelled:
                 raise StreamCancelled
             try:
-                raw = await _next_event(iterator, cancellation, deadline, unfinished_work)
+                raw = await _next_event(lifecycle, cancellation, deadline)
             except StopAsyncIteration:
                 break
             except StreamCancelled:
@@ -252,18 +369,4 @@ async def validated_adapter_stream(
         if terminal is None:
             raise StreamValidationError("terminal_event_missing")
     finally:
-        close = getattr(iterator, "aclose", None)
-        if close is not None and unfinished_work.generation == cleanup_generation:
-            try:
-                close_task = unfinished_work.start(close())
-            except AdapterWorkCapacityExhausted:
-                close_task = None
-            if close_task is not None:
-                done, _ = await asyncio.wait({close_task}, timeout=0.05)
-                if not done:
-                    close_task.cancel()
-                    done, _ = await asyncio.wait({close_task}, timeout=0.05)
-                    if not done:
-                        unfinished_work.contain(close_task)
-                if close_task.done():
-                    unfinished_work.finish(close_task)
+        await lifecycle.close()

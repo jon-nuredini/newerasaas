@@ -21,9 +21,13 @@ from intelligence.contracts import (
     Capability,
     CapabilityStatus,
     CancelledEvent,
+    ConversationMessage,
     CompletedEvent,
+    DataRoutingPolicy,
     FinishReason,
     ModelDescriptor,
+    ModelRequest,
+    MessageRole,
     ProviderMode,
     RunStartedEvent,
     StructuredProposalEvent,
@@ -56,7 +60,14 @@ from intelligence.tools import (
     ToolSpec,
     TrustedExecutionContext,
 )
-from intelligence.stream_validation import AdapterWorkCapacityExhausted, AdapterWorkTracker
+from intelligence.stream_validation import (
+    AdapterWorkCapacityExhausted,
+    AdapterWorkTracker,
+    StreamCancelled,
+    StreamTimedOut,
+    StreamValidationError,
+    validated_adapter_stream,
+)
 from s02_test_auth.entitlements import EntitlementDecision, MockEntitlementEvaluator
 from tests.conftest import ACTOR_A, ACTOR_B, ORG_A, ORG_B
 
@@ -733,6 +744,217 @@ def test_adapter_iterator_cleanup_that_stalls_is_bounded_and_late_exception_is_c
                 break
             await asyncio.sleep(0.01)
         assert orchestrator._unfinished_adapter_work.unfinished_count == 0
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("termination", ("timeout", "explicit_cancel"))
+def test_unrelated_contained_retrieval_does_not_suppress_iterator_cleanup(termination):
+    async def run():
+        tracker = AdapterWorkTracker(maximum_unfinished=2)
+        release_resistant = asyncio.Event()
+        release_malformed = asyncio.Event()
+        resistant_waiting = asyncio.Event()
+        malformed_waiting = asyncio.Event()
+        finalized = {"resistant": asyncio.Event(), "malformed": asyncio.Event()}
+
+        class InterleavedProvider(ScriptedProvider):
+            def stream(self, request, cancellation):
+                label = request.messages[0].content
+
+                async def generate():
+                    try:
+                        yield start(request)
+                        if label == "resistant":
+                            resistant_waiting.set()
+                            try:
+                                await release_resistant.wait()
+                            except asyncio.CancelledError:
+                                await release_resistant.wait()
+                            yield CompletedEvent(
+                                run_id=request.run_id,
+                                sequence=1,
+                                finish_reason=FinishReason.STOP,
+                            )
+                        else:
+                            malformed_waiting.set()
+                            await release_malformed.wait()
+                            yield object()  # Deterministically rejected as malformed.
+                    finally:
+                        finalized[label].set()
+
+                return generate()
+
+        provider = InterleavedProvider([])
+
+        def request(label, timeout_ms):
+            return ModelRequest(
+                run_id=uuid4(),
+                correlation_id=uuid4(),
+                model_id=MODEL_ID,
+                mode=ProviderMode.FAKE,
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+                messages=(ConversationMessage(role=MessageRole.USER, content=label),),
+                timeout_ms=timeout_ms,
+            )
+
+        def cancellation_for(label):
+            if label == "resistant":
+                return resistant_cancellation
+            return CancellationSignal()
+
+        async def consume(label, timeout_ms):
+            return tuple(
+                [
+                    event
+                    async for event in validated_adapter_stream(
+                        provider,
+                        request(label, timeout_ms),
+                        cancellation_for(label),
+                        descriptor=provider.descriptor,
+                        timeout_ms=timeout_ms,
+                        maximum_events=4,
+                        unfinished_work=tracker,
+                    )
+                ]
+            )
+
+        malformed_task = asyncio.create_task(consume("malformed", 1000))
+        resistant_task = None
+        try:
+            await asyncio.wait_for(malformed_waiting.wait(), timeout=0.2)
+            resistant_cancellation = CancellationSignal()
+            resistant_timeout = 1000 if termination == "explicit_cancel" else 40
+            resistant_task = asyncio.create_task(consume("resistant", resistant_timeout))
+            await asyncio.wait_for(resistant_waiting.wait(), timeout=0.2)
+            if termination == "explicit_cancel":
+                resistant_cancellation.cancel()
+                with pytest.raises(StreamCancelled):
+                    await asyncio.wait_for(resistant_task, timeout=0.3)
+            else:
+                with pytest.raises(StreamTimedOut):
+                    await asyncio.wait_for(resistant_task, timeout=0.3)
+            assert tracker.unfinished_count == 1
+            assert not finalized["malformed"].is_set()
+
+            release_malformed.set()
+            with pytest.raises(StreamValidationError, match="malformed_event"):
+                await asyncio.wait_for(malformed_task, timeout=0.3)
+            assert finalized["malformed"].is_set(), (
+                "malformed execution must finalize its own iterator even while another run is contained"
+            )
+
+            release_resistant.set()
+            for _ in range(100):
+                if tracker.active_count == 0:
+                    break
+                await asyncio.sleep(0.001)
+            assert tracker.active_count == 0
+            assert tracker.unfinished_count == 0
+            assert finalized["resistant"].is_set()
+        finally:
+            release_malformed.set()
+            release_resistant.set()
+            await asyncio.gather(
+                malformed_task,
+                *(() if resistant_task is None else (resistant_task,)),
+                return_exceptions=True,
+            )
+
+    asyncio.run(run())
+
+
+def test_deferred_iterator_cleanup_transfers_capacity_after_late_retrieval():
+    async def run():
+        tracker = AdapterWorkTracker(maximum_unfinished=1)
+        release_retrieval = asyncio.Event()
+        release_cleanup = asyncio.Event()
+        cleanup_started = asyncio.Event()
+        finalized = 0
+        retrieval_active = False
+
+        class DeferredCleanupProvider(ScriptedProvider):
+            def stream(self, request, cancellation):
+                async def generate():
+                    nonlocal finalized, retrieval_active
+                    try:
+                        yield start(request)
+                        retrieval_active = True
+                        try:
+                            try:
+                                await release_retrieval.wait()
+                            except asyncio.CancelledError:
+                                await release_retrieval.wait()
+                        finally:
+                            retrieval_active = False
+                        yield CompletedEvent(
+                            run_id=request.run_id,
+                            sequence=1,
+                            finish_reason=FinishReason.STOP,
+                        )
+                    finally:
+                        assert not retrieval_active, "aclose overlapped an unfinished __anext__"
+                        cleanup_started.set()
+                        try:
+                            await release_cleanup.wait()
+                        except asyncio.CancelledError:
+                            await release_cleanup.wait()
+                        finalized += 1
+
+                return generate()
+
+        provider = DeferredCleanupProvider([])
+        request = ModelRequest(
+            run_id=uuid4(),
+            correlation_id=uuid4(),
+            model_id=MODEL_ID,
+            mode=ProviderMode.FAKE,
+            routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            messages=(ConversationMessage(role=MessageRole.USER, content="deferred cleanup"),),
+            timeout_ms=40,
+        )
+
+        async def consume():
+            return tuple(
+                [
+                    event
+                    async for event in validated_adapter_stream(
+                        provider,
+                        request,
+                        CancellationSignal(),
+                        descriptor=provider.descriptor,
+                        timeout_ms=40,
+                        maximum_events=4,
+                        unfinished_work=tracker,
+                    )
+                ]
+            )
+
+        try:
+            with pytest.raises(StreamTimedOut):
+                await asyncio.wait_for(consume(), timeout=0.3)
+            assert tracker.active_count == 1
+            assert tracker.unfinished_count == 1
+            assert not cleanup_started.is_set()
+
+            release_retrieval.set()
+            await asyncio.wait_for(cleanup_started.wait(), timeout=0.3)
+            assert tracker.active_count == 1
+            assert tracker.unfinished_count == 0
+            with pytest.raises(AdapterWorkCapacityExhausted):
+                tracker.start(asyncio.sleep(0))
+
+            release_cleanup.set()
+            for _ in range(100):
+                if tracker.active_count == 0:
+                    break
+                await asyncio.sleep(0.001)
+            assert finalized == 1
+            assert tracker.active_count == 0
+            assert tracker.unfinished_count == 0
+        finally:
+            release_retrieval.set()
+            release_cleanup.set()
 
     asyncio.run(run())
 
