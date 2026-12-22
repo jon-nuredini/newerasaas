@@ -15,11 +15,13 @@ S01 accepted candidate: `bff8421f4cc60038450400de377231dbb5cc8c71`
 
 S02 original source: `b896dc56b539e30a9cc183d7fa6b07cfaed88767`.
 
-F01/F02 remediation source: `057a21937e63a9b82b5ac0f596a10b7101aa3fe1`.
+Targeted F01 cleanup remediation source: `b6ac59b4cde29d1f281341133000b103b7cf1d02`.
 
-S02 handoff revision: the documentation-only descendant at the published branch head; verify its exact hash and clean remote state before review.
+S02 handoff revision: the documentation-only descendant at the published branch head; verify its exact hash, clean remote state and completed exact-revision CI before review.
 
-Prior source CI `50914942563` and prior handoff CI `50919413270` passed on their recorded revisions. The F01/F02 remediation candidate still requires exact-revision CI. Verify current branch head, remote state and completed CI for both the remediation source and final handoff before reviewing.
+Prior source CI `50914942563` and handoff CI `50919413270` passed on their recorded revisions. CI `51079388798` passed on previous handoff `895c028d397ea570f26737eac88afdf6172d4522`, before the current F01 correction. Verify current branch head, remote state and completed exact-revision CI for the final handoff before review.
+
+Latest independent dispositions reported by the founder: P02-S02-F02 `VERIFIED CLOSED`; S01 trusted execution correlation `VERIFIED CLOSED`; P02-S02-F01 and S01 stream lifecycle integrity `REQUIRE CHANGES`. The independent review was a separate GOV-001 session, but exact model/build/session identifiers and prior participation details were not supplied. Treat them as unavailable, not inferred. Do not reopen F02 or trusted correlation absent concrete regression evidence.
 
 Verify branch, ancestry, clean state, remote revision and CI revision yourself. Do not infer them from the handoff.
 
@@ -43,13 +45,14 @@ Inspect the exact source diff against the accepted S01 candidate and actual test
 6. Routing/capabilities: unknown/unsupported capability handling and Local-only rejection without Cloud/fake fallback.
 7. Diagnostics: useful authoritative metadata, correlation, redaction and absence of prompt/tool data/secrets.
 8. Production package: engine modules included as intended, fake providers, test-only routes, credentials and scenario/evaluation assets excluded; no accidental production authentication or route.
-9. Evaluation integrity: inspect tests for vacuous reject-all success, mocked authorization, missing positive controls, unobserved effects and claims that catalog entries equal executed trials.
+9. Preservation check only: confirm the cleanup correction did not regress the prior VERIFIED CLOSED evaluation-integrity controls. Do not reopen F02 without concrete regression evidence.
 10. Regressions to accepted S01/P01 contracts and the precise S02 scope.
-11. F01 reproduction and fix: cancellation-resistant async iterator, bounded cleanup, task containment capacity, safe exhaustion, late events/results/exceptions, correlation cleanup, one terminal result, and recovery after unfinished work completes.
-12. F02 reproduction and fix: all declared evaluation assertions, trusted run/correlation and authorization evidence, proposed/validated/dispatched argument consistency, prohibited effects, persisted state snapshots, elapsed-time bounds, unsupported/malformed inputs and fail-closed outcome semantics.
+11. Focused F01 correction: reproduce the shared-generation race against `895c028d397ea570f26737eac88afdf6172d4522`, where A contains resistant retrieval and independently active B terminates on malformed input. Verify B's generator finalizer executes on the current source.
+12. Execution-local cleanup ownership: inspect retrieval, logical termination, deferred `aclose()`, cleanup initiation/completion and atomic capacity transfer. Verify no concurrent `__anext__()`/`aclose()`, double cleanup/release, capacity gap, late event authority or tool dispatch. Exercise timeout and explicit cancellation, stalled retrieval and cleanup, late retrieval completion, capacity exhaustion/recovery, correlation cleanup and exact-revision CI.
+13. Preserve prior closure: F02 and S01 trusted execution correlation are `VERIFIED CLOSED` under the founder-reported prior independent dispositions. Do not repeat the F02 review unless a concrete regression is found. S01 stream lifecycle integrity remains under focused F01 re-verification.
 
 Use actual PostgreSQL 17.12 and restricted application credentials where practical. Reproduce positive reads for both tenants/domains and state-preserving denials. Do not modify tracked files, commit, push, merge or begin S03.
 
 ### Final response
 
-Report exact reviewed revisions, provenance, test commands/results, concrete findings with severity and source locations, residual risks, evidence limitations and one verdict: **APPROVE**, **REQUIRE CHANGES**, **REJECT** or **BLOCKED**. Distinguish deterministic fake execution from live AI. Do not mark S02 formally accepted; founder acceptance remains separate after review.
+Report exact reviewed revisions, provenance, focused test commands/results, concrete F01 findings with source locations, residual risks and one verdict: **APPROVE**, **REQUIRE CHANGES**, **REJECT** or **BLOCKED**. Confirm whether the correction closes P02-S02-F01 and the related S01 stream lifecycle obligation. Preserve F02 and trusted correlation as `VERIFIED CLOSED` absent a concrete regression. Distinguish deterministic fake execution from live AI. Do not mark S02 formally accepted; founder acceptance remains separate after review.

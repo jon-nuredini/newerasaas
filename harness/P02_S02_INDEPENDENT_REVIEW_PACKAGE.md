@@ -2,9 +2,9 @@
 
 ## Review status
 
-Source candidate: `057a21937e63a9b82b5ac0f596a10b7101aa3fe1` (focused F01/F02 remediation).
+Source candidate: `b6ac59b4cde29d1f281341133000b103b7cf1d02` (targeted F01 iterator-cleanup remediation).
 
-Handoff revision: documentation-only descendant of the source candidate; verify the exact published branch head before review.
+Handoff revision: documentation-only descendant of the source candidate; verify exact published branch head and exact-revision CI before review.
 
 Branch: `codex/p02-intelligence`
 
@@ -39,19 +39,29 @@ Read actual source and exact diff, not only this summary or the validation repor
 
 ## Intended evidence
 
-The validation report records a full local backend run of 118 passed on PostgreSQL 17.12, a final focused 50-test run, frontend 14 passed, Rust 16 passed with one existing ignored opt-in test, frontend build success and `npm audit` with zero vulnerabilities. Confirm exact-revision CI independently before relying on these results. The test suite includes successful authorized reads for both tenants and both domains, persisted-state checks, foreign-ID non-disclosure, role/entitlement denial, malformed and unsupported proposal denial, direct and indirect injection, database-enforced read-only operations, cancellation/timeout, late result discard, redacted diagnostics, and production archive inspection.
+The current targeted validation report records 60 focused S01/S02/artifact tests and 128 full backend tests passed on PostgreSQL 17.12. Existing unchanged evidence includes frontend 14 passed, Rust 16 passed with one pre-existing ignored opt-in test, frontend production build success and `npm audit` with zero vulnerabilities. Confirm the final handoff's exact-revision CI independently before relying on CI evidence. The backend suite includes authorized reads for both tenants and domains, persisted-state checks, foreign-ID non-disclosure, role/entitlement denial, malformed/unsupported proposal denial, injection attempts, PostgreSQL read-only enforcement, cancellation/timeout, late-result discard, redacted diagnostics, artifact inspection and the new F01 cleanup interleavings.
 
-These are implementation-session results until reproduced or otherwise independently assessed. Source CI `50914942563` passed all three jobs against original implementation candidate `b896dc56b539e30a9cc183d7fa6b07cfaed88767`; prior handoff CI `50919413270` passed all jobs against documentation commit `963e22df3f4b964dbbdb50bf5d2ca0a41f2d7903`. New F01/F02 revisions `2c53173ed3516be12798045e052529f738256333`, `08dfab00c2f26b219122dc595ee97faf36ce8ea8`, and `057a21937e63a9b82b5ac0f596a10b7101aa3fe1` require exact-revision CI; results from earlier candidates do not validate the final source. Local revalidation on final source: focused suite 57 passed; full backend suite 125 passed on PostgreSQL 17.12, with one existing Starlette/httpx deprecation warning. The existing CI coverage includes Windows native build, artifact exclusion, Linux frontend/Rust/advisory checks and restricted-role PostgreSQL integration. GitHub emits the existing Node.js 20 action deprecation warning for checkout@v4 and setup-python@v5, which run on Node.js 24. The original independent findings remain blocking until the final correction is independently verified.
+These are implementation-session results until reproduced or otherwise independently assessed. Source CI `50914942563` passed all three jobs against original implementation candidate `b896dc56b539e30a9cc183d7fa6b07cfaed88767`; handoff CI `50919413270` passed all jobs against `963e22df3f4b964dbbdb50bf5d2ca0a41f2d7903`. Prior remediation CI `51079388798` passed all three jobs against prior handoff `895c028d397ea570f26737eac88afdf6172d4522`; it predates this cleanup correction. The current source `b6ac59b4cde29d1f281341133000b103b7cf1d02` and final documentation handoff require exact-revision CI. Local revalidation of this correction: focused S01/S02/artifact suite 60 passed; full backend suite 128 passed on PostgreSQL 17.12, with one existing Starlette/httpx deprecation warning. The CI workflow covers Windows native build, artifact exclusion, Linux frontend/Rust/advisory checks and restricted-role PostgreSQL integration. GitHub reports existing Node.js 20 action-runtime deprecation warnings for checkout/setup actions running on Node.js 24. S02 acceptance remains pending.
 
-F01 reproduction against `963e22d`: a cancellation-resistant adapter stayed pending at 80 ms despite a 25 ms stream deadline. F02 reproduction against `963e22d`: a denied scenario with a declared unsupported argument assertion and incomplete trace returned `passed=True`. The implementation-session corrections and evidence are recorded in the validation report. These reproductions and correction tests are not independent review evidence. The scripted provider remains deterministic and fake; no live Cloud/Local model quality, routing, cost, latency or hardware compatibility is established.
+Previous baseline reproductions remain preserved in the validation report: F01 deadline cancellation resistance and F02 vacuous evaluation. The latest independent review, as reported by the founder, returned F02 `VERIFIED CLOSED` and the S01 trusted execution correlation obligation `VERIFIED CLOSED`; it returned F01 and the S01 stream lifecycle obligation `REQUIRE CHANGES` due to a cross-run cleanup race. The reviewer was a separate GOV-001 session per the founder's disposition, but exact model/build/session identifiers and prior participation details were not supplied and are unavailable, not inferred. This implementation session does not claim independent verification. The scripted provider remains deterministic and fake; no live Cloud/Local model quality, routing, cost, latency or hardware compatibility is established.
 
 ## Required reviewer outcome
 
 Return an explicit GOV-001 verdict: APPROVE, REQUIRE CHANGES, REJECT or BLOCKED. For each finding, provide severity, source location, concrete failure mechanism, reproducible evidence, impact, minimum correction and blocking status. Disclose reviewer session/model provenance, prior participation and limits. Do not mark S02 accepted, authorize S03, claim human certification or represent deterministic tests as live AI evidence.
 
-### Required focused re-review of P02-S02-F01 and P02-S02-F02
+### Latest independent dispositions
 
-- F01: independently inspect the cancellation-resistant adapter path, bounded cleanup and iterator closure, unfinished-task capacity accounting, capacity exhaustion, correlation cleanup, late exception handling and no late tool dispatch. Reproduce timeout and explicit cancellation with deterministic synchronization. Confirm eventual task completion frees capacity and a healthy later run succeeds.
-- F02: independently inspect scenario assertions against `EvaluationEvidence`. Challenge missing/invalid/unsupported evidence, tool argument phase mismatches, authorization grants/denials, unauthorized execution, prohibited effects, state digests, timing, tenant/domain scope and trusted run/correlation mapping. Confirm no scenario can pass from terminal status alone or from an incomplete trace.
-- Verify the 22 cataloged scenario assertion shapes are either evaluated or explicitly non-passing as missing/unsupported. Do not count them as live model trials.
-- Confirm previous S01/S02 evidence and the separate implementation/review/founder acceptance boundaries remain accurate.
+| Finding or obligation | Latest independent disposition | Current implementation status |
+|---|---|---|
+| P02-S02-F01 | REQUIRE CHANGES | Targeted correction at `b6ac59b4cde29d1f281341133000b103b7cf1d02`; pending independent verification. |
+| P02-S02-F02 | VERIFIED CLOSED | Preserve prior closure; this correction does not modify evaluation code. |
+| S01 trusted execution correlation | VERIFIED CLOSED | Preserve prior closure; no correlation regression identified. |
+| S01 stream lifecycle integrity | REQUIRE CHANGES | Addressed by current F01 cleanup correction; pending independent verification. |
+
+### Required focused re-review of P02-S02-F01
+
+- Reproduce the shared-generation race from reviewed candidate `895c028d397ea570f26737eac88afdf6172d4522`: A contains resistant retrieval; independently active B receives a malformed event; verify B's iterator finalizer runs.
+- Inspect execution-local ownership for retrieval, logical termination, deferred iterator close, cleanup completion and capacity reservation/release. Confirm no unsafe concurrent `__anext__()`/`aclose()`, duplicate close, capacity gap or late authority restoration.
+- Exercise timeout and explicit cancellation interleavings, deferred cleanup after retrieval completion, cancellation-resistant cleanup, exhaustion/recovery, late events/exceptions, correlation cleanup and no late tool dispatch. Confirm the final handoff's exact-revision CI.
+- Do not reopen F02 or the trusted correlation closure without concrete regression evidence. Preserve their independent dispositions as recorded above.
+- Return a focused GOV-001 verdict and report reviewer provenance, prior participation and unavailable identifiers accurately. Do not accept S02 or authorize S03.
