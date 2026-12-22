@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
 from intelligence.contracts import (
     Capability,
@@ -112,6 +113,9 @@ def test_s03_dev_conversation_streams_only_after_authoritative_session_and_org_c
         cloud_adapter_override=DeterministicConversationAdapter(),
     )
     with TestClient(app) as client:
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok"}
         headers = _session_headers(client)
         streamed = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
@@ -131,6 +135,22 @@ def test_s03_dev_conversation_streams_only_after_authoritative_session_and_org_c
         )
         assert foreign.status_code == 404
         assert "Synthetic response." not in foreign.text
+
+
+def test_s04_health_is_unavailable_when_database_dependency_fails(database, engine, monkeypatch):
+    app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET)
+
+    def database_unavailable():
+        raise SQLAlchemyError("synthetic database connection detail")
+
+    monkeypatch.setattr(engine, "connect", database_unavailable)
+    with TestClient(app) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["status"] == "unavailable"
+    assert response.json()["correlation_id"]
+    assert "synthetic database connection detail" not in response.text
 
 
 def test_s03_read_proposal_uses_restricted_authorized_tool_and_preserves_state(database, engine):
@@ -195,6 +215,32 @@ def test_s03_deterministic_provider_path_is_explicit_and_clearly_disclaims_live_
     assert response.status_code == 200
     assert "deterministic development simulation" in response.text
     assert "No live AI provider was contacted." in response.text
+    assert '"status":"completed"' in response.text
+
+
+def test_s03_deterministic_delayed_stream_completes_with_all_incremental_text(
+    database, engine, monkeypatch
+):
+    seed_demo_tenants(database)
+    monkeypatch.setenv("S03_DETERMINISTIC_PROVIDER", "1")
+    monkeypatch.delenv("S03_CLOUD_EXECUTION_ENABLED", raising=False)
+    monkeypatch.delenv("S03_OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "simulate delay and stream the response"},
+            headers=_session_headers(client),
+        )
+
+    assert response.status_code == 200
+    text_events = [line[6:] for line in response.text.splitlines() if line.startswith("data: ")
+                   and '"kind":"text_delta"' in line]
+    assert len(text_events) == 3
+    assert "This is a deterministic " in text_events[0]
+    assert "development simulation. " in text_events[1]
+    assert "No live AI provider was contacted." in text_events[2]
     assert '"status":"completed"' in response.text
 
 

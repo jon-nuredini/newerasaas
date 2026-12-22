@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 
 from s02.authorization import resolve_context
 from s02.database import request_transaction
@@ -103,7 +104,24 @@ def create_s04_demo_app(
     app.state.s04_session_lock = Lock()
 
     @app.get("/health")
-    def health():
+    def health(request: Request):
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except SQLAlchemyError as error:
+            emit_diagnostic(
+                request,
+                component="s04.health",
+                error_code="database_unavailable",
+                exception_type=type(error).__name__,
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "unavailable",
+                    "correlation_id": request_correlation_id(request),
+                },
+            )
         return {"status": "ok"}
 
     @app.post("/v1/organizations/{organization_id}/intelligence/conversation")

@@ -65,7 +65,7 @@ class DeterministicConversationSimulation:
         for chunk in ("This is a deterministic ", "development simulation. ",
                       "No live AI provider was contacted."):
             if "simulate delay" in message:
-                for _ in range(20):
+                for _ in range(4):
                     if cancellation.is_cancelled:
                         yield CancelledEvent(run_id=request.run_id, sequence=sequence)
                         return
