@@ -14,7 +14,7 @@ This package is prepared for a separate GOV-001 review. The implementation sessi
 - Exact-revision CI run: `51161422544`, blocked before job startup by GitHub's account payment/spending-limit restriction. No hosted test step ran.
 - Latest observed hosted run: `51173600477` targeted prior remote source `909e531565989741c508b12803f78d028bbcd455`; all three jobs failed before executing any steps. No CI run has been performed against the local remediation source.
 - Exact activation-preparation source candidate: `fd1ef136a947a51e63f6b0ffb60826f482ec4449`.
-- This package and reviewer prompt are being published as a separate handoff commit following that source revision. Verify the exact package commit and remote branch tip before review. Do not treat blocked CI run `51161422544` as passing.
+- This package and reviewer prompt are a local unpushed handoff following the remediation source revision. Verify the exact handoff commit and remote branch tip before review. Do not treat blocked CI runs as passing.
 - Scope: OpenAI Responses adapter, shared orchestrator integration, development-only synthetic route, credential environment isolation, native typed streaming/cancellation, UI conversation state, tests and decision/validation documentation.
 
 Read `docs/roadmap/P02_INTELLIGENCE_SPEC.md`, ADR-010, ADR-011, P01 transport/security decisions, S02 accepted review and validation evidence, plus `harness/P02_S03_VALIDATION_REPORT.md`.
