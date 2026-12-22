@@ -254,13 +254,16 @@ async def validated_adapter_stream(
     finally:
         close = getattr(iterator, "aclose", None)
         if close is not None and unfinished_work.generation == cleanup_generation:
-            close_task = asyncio.create_task(close())
-            done, _ = await asyncio.wait({close_task}, timeout=0.05)
-            if not done:
-                close_task.cancel()
+            try:
+                close_task = unfinished_work.start(close())
+            except AdapterWorkCapacityExhausted:
+                close_task = None
+            if close_task is not None:
                 done, _ = await asyncio.wait({close_task}, timeout=0.05)
                 if not done:
-                    unfinished_work.contain(close_task)
-            if close_task.done() and not close_task.cancelled():
-                with contextlib.suppress(BaseException):
-                    close_task.exception()
+                    close_task.cancel()
+                    done, _ = await asyncio.wait({close_task}, timeout=0.05)
+                    if not done:
+                        unfinished_work.contain(close_task)
+                if close_task.done():
+                    unfinished_work.finish(close_task)
