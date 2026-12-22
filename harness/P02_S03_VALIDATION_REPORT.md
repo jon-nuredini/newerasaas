@@ -5,7 +5,8 @@
 - **Verdict:** BLOCKED for S03 acceptance; initial implementation is ready for targeted independent review and founder live-use decision.
 - **Validation level:** Change / S03 in progress.
 - **Branch:** `codex/p02-intelligence`.
-- **Source baseline for this activation-preparation change:** `6b87b782538dee23efb0f7d3c4ce7fa9a1acc81c`.
+- **Published activation-preparation source revision:** `fd1ef136a947a51e63f6b0ffb60826f482ec4449`.
+- **Previous published candidate baseline:** `6b87b782538dee23efb0f7d3c4ce7fa9a1acc81c`.
 - **Prior source implementation:** `9e31de024b7b7a01a9c42c1ce3dadc9637a6336e`.
 - **Exact-revision CI:** run `51161422544` did not start any job because GitHub reported an account payment/spending-limit restriction. This is an external validation blocker, not a code test result.
 - **Baseline:** S02 accepted candidate `566dc63a1d36f39db7f66e79d7801ec4178be4b1`.
