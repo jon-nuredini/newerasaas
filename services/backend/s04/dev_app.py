@@ -18,12 +18,14 @@ from s02_test_auth.app import create_test_app
 from s02_test_auth.entitlements import MockEntitlementEvaluator
 from s02_test_auth.identity import TestIdentity
 from s04.demo_data import DEMO_ACTOR, ORGANIZATION_A, ORGANIZATION_B, configure_entitlements
+from s04.dev_cloud_security import CloudRequestBudget, DevelopmentCloudSecrets, DevelopmentSecretError
+from s04.dev_intelligence_simulator import DeterministicConversationSimulation
 from s04.observability import emit_audit_event, emit_diagnostic, request_correlation_id
 from intelligence.business_tools import create_business_tool_registry
-from intelligence.contracts import DataRoutingPolicy
+from intelligence.contracts import DataRoutingPolicy, ProviderMode
 from intelligence.openai_responses import OpenAIResponsesAdapter
 from intelligence.orchestrator import CancellationSignal, ConversationCommand, ConversationOrchestrator
-from intelligence.tools import ToolAccessError, TrustedExecutionContext
+from intelligence.tools import ToolAccessError, ToolRegistry, TrustedExecutionContext
 
 
 class SessionRequest(BaseModel):
@@ -49,17 +51,34 @@ def create_s04_demo_app(
     identity = TestIdentity(signing_key)
     entitlements = configure_entitlements(MockEntitlementEvaluator())
     cloud_adapter = cloud_adapter_override
+    deterministic_simulation = os.environ.get("S03_DETERMINISTIC_PROVIDER") == "1"
+    if cloud_adapter is None and deterministic_simulation:
+        cloud_adapter = DeterministicConversationSimulation()
     if cloud_adapter is None:
         cloud_enabled = os.environ.get("S03_CLOUD_EXECUTION_ENABLED") == "1"
-        api_key = os.environ.get("OPENAI_API_KEY")
         model_id = os.environ.get("S03_OPENAI_MODEL")
-        if cloud_enabled and api_key and model_id:
-            cloud_adapter = OpenAIResponsesAdapter(api_key=api_key, model_id=model_id)
+        if cloud_enabled and model_id:
+            secrets_store = DevelopmentCloudSecrets()
+            try:
+                api_key = secrets_store.load_credential()
+            except DevelopmentSecretError:
+                api_key = None
+            if api_key:
+                cloud_adapter = OpenAIResponsesAdapter(
+                    api_key=api_key,
+                    model_id=model_id,
+                    budget=CloudRequestBudget(secrets_store),
+                )
+                del api_key
     cloud_model_id = cloud_adapter.descriptor.model_id if cloud_adapter is not None else None
     orchestrator = (
         ConversationOrchestrator(
             adapters={cloud_model_id: cloud_adapter},
-            tools=create_business_tool_registry(),
+            tools=(
+                ToolRegistry(())
+                if deterministic_simulation
+                else create_business_tool_registry()
+            ),
         )
         if cloud_adapter is not None
         else None

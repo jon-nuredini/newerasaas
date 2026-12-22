@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 
+from s04.dev_cloud_security import MAX_REQUESTS, CloudRequestBudget
 from intelligence.contracts import (
     Capability,
     ConversationMessage,
@@ -291,4 +292,43 @@ async def test_cancelled_run_is_rejected_before_provider_transmission():
     events = [item async for item in adapter.stream(model_request(), cancellation)]
     assert not called
     assert events[-1].kind == "cancelled"
+    await client.aclose()
+
+
+@_run_async
+async def test_budget_exhaustion_prevents_provider_dispatch_and_output_is_capped():
+    called = False
+
+    async def handler(request):
+        nonlocal called
+        called = True
+        assert json.loads(request.content)["max_output_tokens"] == 1200
+        return httpx.Response(
+            200,
+            text=response_stream(
+                event("response.completed", response={"status": "completed", "usage": {}})
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    request = model_request().model_copy(update={"maximum_output_tokens": 10_000})
+    budget = CloudRequestBudget()
+    for _ in range(MAX_REQUESTS):
+        await budget.reserve({"synthetic": "prior request"}, 1200)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-api-key", model_id="gpt-test", client=client, budget=budget
+    )
+    rejected = [item async for item in adapter.stream(request, CancellationSignal())]
+    assert not called
+    assert rejected[-1].kind == "failed"
+    assert rejected[-1].error.provider_code == "local_budget_exhausted"
+
+    capped_budget = CloudRequestBudget()
+    capped = OpenAIResponsesAdapter(
+        api_key="synthetic-api-key", model_id="gpt-test", client=client, budget=capped_budget
+    )
+    accepted = [item async for item in capped.stream(request, CancellationSignal())]
+    assert called
+    assert accepted[-1].kind == "completed"
     await client.aclose()

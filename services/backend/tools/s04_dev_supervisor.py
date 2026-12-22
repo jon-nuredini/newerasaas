@@ -108,7 +108,10 @@ def tauri_process_environment(source=None):
         key: value for key, value in source.items()
         if not key.startswith(("S04_", "S02_TEST_AUTH_")) and key != "S02_AUTH_MODE"
     }
-    for name in ("OPENAI_API_KEY", "S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED"):
+    for name in (
+        "OPENAI_API_KEY", "S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED",
+        "S03_DETERMINISTIC_PROVIDER",
+    ):
         environment.pop(name, None)
     return environment
 
@@ -119,12 +122,15 @@ def backend_process_environment(source=None):
         key: value for key, value in source.items()
         if not key.startswith(("S04_", "S02_TEST_AUTH_")) and key != "S02_AUTH_MODE"
     }
-    if (
-        environment.get("S03_CLOUD_EXECUTION_ENABLED") != "1"
-        or not environment.get("OPENAI_API_KEY")
-        or not environment.get("S03_OPENAI_MODEL")
-    ):
-        for name in ("OPENAI_API_KEY", "S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED"):
+    # The credential is loaded by the trusted backend from user-scoped DPAPI storage.
+    environment.pop("OPENAI_API_KEY", None)
+    if environment.get("S03_DETERMINISTIC_PROVIDER") == "1":
+        environment.pop("S03_OPENAI_MODEL", None)
+        environment.pop("S03_CLOUD_EXECUTION_ENABLED", None)
+        return environment
+    environment.pop("S03_DETERMINISTIC_PROVIDER", None)
+    if environment.get("S03_CLOUD_EXECUTION_ENABLED") != "1" or not environment.get("S03_OPENAI_MODEL"):
+        for name in ("S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED"):
             environment.pop(name, None)
     return environment
 

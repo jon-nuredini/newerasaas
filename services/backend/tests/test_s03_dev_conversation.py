@@ -175,3 +175,44 @@ def test_s03_cloud_route_is_unavailable_without_explicit_development_configurati
         )
         assert response.status_code == 503
         assert response.json()["error"] == "intelligence_unavailable"
+
+
+def test_s03_deterministic_provider_path_is_explicit_and_clearly_disclaims_live_ai(
+    database, engine, monkeypatch
+):
+    seed_demo_tenants(database)
+    monkeypatch.setenv("S03_DETERMINISTIC_PROVIDER", "1")
+    monkeypatch.delenv("S03_CLOUD_EXECUTION_ENABLED", raising=False)
+    monkeypatch.delenv("S03_OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "Hello"},
+            headers=_session_headers(client),
+        )
+    assert response.status_code == 200
+    assert "deterministic development simulation" in response.text
+    assert "No live AI provider was contacted." in response.text
+    assert '"status":"completed"' in response.text
+
+
+def test_s03_deterministic_provider_failure_is_safe_and_recoverable(database, engine, monkeypatch):
+    seed_demo_tenants(database)
+    monkeypatch.setenv("S03_DETERMINISTIC_PROVIDER", "1")
+    app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET)
+    with TestClient(app) as client:
+        headers = _session_headers(client)
+        failed = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "simulate failure"}, headers=headers,
+        )
+        recovered = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "Hello after failure"}, headers=headers,
+        )
+    assert '"status":"failed"' in failed.text
+    assert "provider unavailable" not in failed.text.lower()
+    assert recovered.status_code == 200
+    assert "No live AI provider was contacted." in recovered.text

@@ -5,7 +5,8 @@
 - **Verdict:** BLOCKED for S03 acceptance; initial implementation is ready for targeted independent review and founder live-use decision.
 - **Validation level:** Change / S03 in progress.
 - **Branch:** `codex/p02-intelligence`.
-- **Source candidate:** `9e31de024b7b7a01a9c42c1ce3dadc9637a6336e`.
+- **Source baseline for this activation-preparation change:** `6b87b782538dee23efb0f7d3c4ce7fa9a1acc81c`.
+- **Prior source implementation:** `9e31de024b7b7a01a9c42c1ce3dadc9637a6336e`.
 - **Exact-revision CI:** run `51161422544` did not start any job because GitHub reported an account payment/spending-limit restriction. This is an external validation blocker, not a code test result.
 - **Baseline:** S02 accepted candidate `566dc63a1d36f39db7f66e79d7801ec4178be4b1`.
 - **Risk:** R4 - external provider boundary, model tool proposals, cloud data routing, credential and native transport.
@@ -29,32 +30,40 @@ The debug-only Rust transport exposes fixed, typed conversation commands for org
 | Wrong organization and safe failure | Actual route returns not-found for an organization outside verified membership; no assistant response is returned | PASS |
 | Desktop event rendering | Focused component test delivers a text delta and terminal event, confirms the response appears and the composer exits generation state; production-mode UI test confirms no request is invoked | PASS, frontend event simulation |
 | Native Rust build/test | Rust 1.93.1 format check and `cargo test --locked`: 18 passed, 0 failed, 1 pre-existing opt-in native/PostgreSQL transport test ignored | PASS for compiled tests; ignored test is not claimed |
-| Backend regression | `services/backend/tools/run_local_validation.py` using the existing backend virtual environment and restricted PostgreSQL 17.12: 142 passed | PASS against actual isolated PostgreSQL 17.12 |
-| Frontend test/build | `npm test`: 17 passed; `npm run build`: passed | PASS |
-| Production separation | Source allowlist excludes `intelligence/openai_responses.py` and `s04/dev_app.py`; fresh production artifacts checked for development route and native IPC markers | PASS |
+| Backend regression and activation tests | `services/backend/tools/run_local_validation.py`: 153 passed against restricted PostgreSQL 17.12, including DPAPI, budget, supervisor and deterministic-route tests | PASS for the local working tree; no live provider call |
+| Frontend test/build | `npm test -- --run`: 17 passed; `npm run build`: passed | PASS |
+| Native Rust format/test | `cargo +1.93.1 fmt -- --check`; `cargo +1.93.1 test --locked`: 18 passed, one existing opt-in native transport test ignored | PASS for compiled tests; ignored test is not claimed |
+| Production separation | Existing production artifact test excludes `intelligence/openai_responses.py` and S04 development modules, including credential and simulator modules | PASS in local backend suite |
+| DPAPI credential storage | Synthetic round-trip, ciphertext-only persistence, ACL checks, replacement/removal and corrupt-state fail-closed tests | PASS on this Windows user session; no real key provisioned |
+| Local pre-dispatch budget | Persisted reservation, request/input/output ceilings, per-request output cap and no transport call after exhaustion tests; reported usage stored separately | PASS for tested deterministic cases; not a billing guarantee |
+| Visible native deterministic conversation | Fresh workflow and Tauri rebuild. Foundation window was visible and backend health connected. Initial streaming failed with the main capability missing event-listen permission; after adding narrowly scoped listen/unlisten permissions, the request started and ended but no assistant text rendered | BLOCKED, native event-to-UI delivery remains unresolved |
 | Exact-revision hosted CI | Run `51161422544`; GitHub did not start `desktop-linux`, `checks` or `postgres-security` because of an account payment/spending-limit restriction | BLOCKED before workflow steps |
 | Live Cloud quality and cost | No credential or paid request authorized; no real model response or English/Albanian trial executed | NOT_RUN, founder decision required |
-| Actual native Cloud conversation | Provider credential/live execution unavailable; native stream commands compile but were not exercised against a live provider | NOT_RUN |
+| Actual live Cloud conversation | No API key or paid request authorized | NOT_RUN |
 | Separate security review | Required under GOV-001 for R4 implementation and evidence | BLOCKED pending separate non-participating review |
 
 ## 4. Current model and live-use decision
 
 Recommended initial validation candidate: `gpt-5.4-mini-2026-03-17`. Official model documentation currently lists Responses API, streaming, function calling and structured outputs. Published standard short-context rates are USD $0.75 per 1M input tokens and $4.50 per 1M output tokens. There is no live evidence yet for this product's tool selection, Albanian performance, latency or groundedness.
 
-Proposed bounded validation envelope, subject to founder approval:
+Bounded validation envelope, still subject to explicit founder authorization for credential provisioning and billable execution:
 
 - 20 synthetic scenario trials, up to two provider requests per trial, maximum 40 requests.
-- Aggregate token ceiling: 300,000 input and 60,000 output tokens. At the listed rates, estimated maximum is $0.495: 300,000 x $0.75 / 1,000,000 plus 60,000 x $4.50 / 1,000,000. This is a planning estimate, not a provider quote or guarantee; provider charges and price changes must be checked before execution.
-- Proposed account/project spend cap: USD $1 for this validation, with per-request output bound 1,200 tokens and total validation stopped at the first budget or request limit. No automatic retry.
-- Key setup proposal: create a restricted development API key in the provider dashboard and store it in a Windows per-user DPAPI-protected secret under `%LOCALAPPDATA%\NewEraSaaS\S03`; a narrowly scoped supervisor should read it without command-line arguments and pass it only to the backend process. Do not store it in repository files, frontend environment variables, or persistent application preferences. The DPAPI credential helper and setup remain to be established before live execution.
+- The 1,200-token output cap and 40-request cap imply a maximum of 48,000 output tokens, not 60,000. At $0.75 per 1M input and $4.50 per 1M output tokens, the arithmetic estimate is $0.441 for 300,000 input and 48,000 output tokens.
+- The local implementation reserves each serialized request's UTF-8 byte count as a conservative input-token proxy and up to 1,200 output tokens before dispatch. Persisted limits are 40 requests, 300,000 input-byte proxy units, 48,000 output tokens and $1 estimated cost. Failed or uncertain dispatches consume reservations. Provider usage is recorded separately and does not refund reservations. No automatic retries.
+- These are application stop conditions, not a provider-side billing cap. Repeated context and tool schemas are counted in each request. Exact usage and charges can differ; recheck current pricing before any paid trial.
 
-The founder has not authorized live credentials or paid requests. Do not paste an API credential into chat. The S03 mocked path can continue without this decision.
+The hidden-input helper is `services/backend/tools/manage_s03_cloud_credential.py`. From repository root, run `services/backend/.venv/Scripts/python.exe services/backend/tools/manage_s03_cloud_credential.py set`, then use `status` to verify presence without showing the credential. Use `remove` to delete it. The credential is encrypted with Windows user-scoped DPAPI and protected by a private ACL. The supervisor strips `OPENAI_API_KEY` from child environments; the backend reads the encrypted store. No key was created, stored or passed to the application in this work.
+
+The founder has not authorized live credentials or paid requests. Do not paste an API credential into chat. The explicit deterministic simulator uses `S03_DETERMINISTIC_PROVIDER=1` and performs no network or business operations; it is not live AI evidence.
 
 ## 5. Changes and limitations
 
 Changed implementation files are listed in the source handoff and exact commit. The P02 specification and ADR-010 were reconciled with the founder's new OpenAI reference-provider authorization. ADR-011 records the adapter and its trust boundaries.
 
-No business mutation, Local runtime, persistent conversation history, production conversation API, production authentication, provider retry, or automatic Cloud/Local fallback was added. Provider usage is explicitly logged as reported and unverified metadata. Remote inference may continue and incur charges after local cancellation or transport closure. The current secret source is process environment when externally configured; DPAPI setup is proposed but not implemented because no live credential is present or authorized. No production privacy or regulatory claim is made.
+No business mutation, Local runtime, persistent conversation history, production conversation API, production authentication, provider retry, or automatic Cloud/Local fallback was added. Provider usage is recorded as reported metadata. Remote inference may continue and incur charges after local cancellation or transport closure. DPAPI storage protects against ordinary other-user file access, not same-user processes, administrators or a compromised OS; it is not production secret management. No production privacy or regulatory claim is made.
+
+The native shell is running. The main-window capability now grants only event listen and unlisten in addition to its existing window controls, which was required for the streaming UI to subscribe to native events. After this correction a deterministic turn started, but the conversation ended without rendering assistant text. Native conversation readiness remains unverified; this requires further debugging before live-model trials.
 
 ## 6. Next gates
 

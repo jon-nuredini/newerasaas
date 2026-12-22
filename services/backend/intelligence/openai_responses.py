@@ -8,6 +8,11 @@ from uuid import uuid4
 
 import httpx
 
+from s04.dev_cloud_security import (
+    MAX_OUTPUT_TOKENS_PER_REQUEST,
+    CloudBudgetExceeded,
+    CloudRequestBudget,
+)
 from intelligence.contracts import (
     Capability,
     CapabilityStatus,
@@ -38,12 +43,20 @@ MAX_ARGUMENT_BYTES = 8 * 1024
 class OpenAIResponsesAdapter:
     """Fixed-destination Cloud adapter using the existing pinned httpx client."""
 
-    def __init__(self, *, api_key: str, model_id: str, client: httpx.AsyncClient | None = None):
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model_id: str,
+        client: httpx.AsyncClient | None = None,
+        budget: CloudRequestBudget | None = None,
+    ):
         if not api_key or len(api_key) > 8192:
             raise ValueError("Cloud provider credential is unavailable")
         if not model_id or len(model_id) > 256:
             raise ValueError("Cloud model configuration is invalid")
         self._api_key = api_key
+        self._budget = budget or CloudRequestBudget()
         self._descriptor = ModelDescriptor(
             provider_id="openai",
             model_id=model_id,
@@ -123,7 +136,10 @@ class OpenAIResponsesAdapter:
                 "stream": True,
                 "store": False,
                 "parallel_tool_calls": False,
-                "max_output_tokens": request.maximum_output_tokens or 1200,
+                "max_output_tokens": min(
+                    request.maximum_output_tokens or MAX_OUTPUT_TOKENS_PER_REQUEST,
+                    MAX_OUTPUT_TOKENS_PER_REQUEST,
+                ),
             }
             if request.tools:
                 payload["tools"] = [
@@ -137,6 +153,15 @@ class OpenAIResponsesAdapter:
                     for index, tool in enumerate(request.tools)
                 ]
                 payload["tool_choice"] = "auto"
+
+            try:
+                await self._budget.reserve(payload, payload["max_output_tokens"])
+            except CloudBudgetExceeded:
+                yield failed(ProviderErrorCode.RATE_LIMITED, False, "local_budget_exhausted")
+                return
+            except Exception:
+                yield failed(ProviderErrorCode.UNAVAILABLE, False, "local_budget_unavailable")
+                return
 
             async with self._client.stream(
                 "POST",
@@ -248,6 +273,14 @@ class OpenAIResponsesAdapter:
                                 )
                             except Exception:
                                 yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            try:
+                                await self._budget.record_provider_usage(
+                                    usage.input_tokens, usage.output_tokens
+                                )
+                            except Exception:
+                                yield failed(ProviderErrorCode.UNAVAILABLE, False,
+                                             "local_budget_unavailable")
                                 return
                             yield UsageEvent(run_id=request.run_id, sequence=sequence, usage=usage)
                             sequence += 1
