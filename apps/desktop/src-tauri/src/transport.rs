@@ -2,14 +2,21 @@
 
 use reqwest::{header::HeaderMap, Method, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 const API_ORIGIN: &str = "https://127.0.0.1:8766";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CERTIFICATE_PEM_BYTES: usize = 16 * 1024;
 const MAX_TRUST_ROOT_LIFETIME_SECONDS: i64 = 8 * 60 * 60 + 2 * 60;
+const MAX_INTELLIGENCE_EVENT_BYTES: usize = 64 * 1024;
+const MAX_INTELLIGENCE_EVENTS: usize = 256;
+const INTELLIGENCE_DEADLINE: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 pub struct Transport {
@@ -17,6 +24,7 @@ pub struct Transport {
     bootstrap_secret: Option<String>,
     session: std::sync::Arc<tokio::sync::Mutex<Option<Session>>>,
     refresh_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    intelligence_cancellations: Arc<tokio::sync::Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 #[derive(Clone)]
@@ -54,6 +62,7 @@ impl Transport {
             bootstrap_secret: None,
             session: Default::default(),
             refresh_lock: Default::default(),
+            intelligence_cancellations: Default::default(),
         }
     }
 
@@ -92,6 +101,7 @@ impl Transport {
             bootstrap_secret: Some(bootstrap_secret.to_owned()),
             session: Default::default(),
             refresh_lock: Default::default(),
+            intelligence_cancellations: Default::default(),
         })
     }
 
@@ -259,6 +269,249 @@ impl Transport {
         }
         Err(ApiFailure::new("forbidden"))
     }
+
+    async fn start_intelligence_turn(
+        &self,
+        app: AppHandle,
+        organization_id: Uuid,
+        user_message: String,
+    ) -> Result<String, ApiFailure> {
+        if user_message.trim().is_empty() || user_message.chars().count() > 12_000 {
+            return Err(ApiFailure::new("invalid_request"));
+        }
+        let request_id = Uuid::new_v4().to_string();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        {
+            let mut active = self.intelligence_cancellations.lock().await;
+            if active.len() >= 4 {
+                return Err(ApiFailure::new("service_unavailable"));
+            }
+            active.insert(request_id.clone(), Arc::clone(&cancelled));
+        }
+
+        let transport = self.clone();
+        let task_request_id = request_id.clone();
+        tokio::spawn(async move {
+            let result = transport
+                .stream_intelligence_turn(
+                    &app,
+                    &task_request_id,
+                    organization_id,
+                    user_message,
+                    cancelled,
+                )
+                .await;
+            if let Err(failure) = result {
+                let _ = app.emit(
+                    "intelligence://failure",
+                    IntelligenceFailureEvent {
+                        request_id: &task_request_id,
+                        code: failure.code,
+                        correlation_id: failure.correlation_id,
+                    },
+                );
+            }
+            transport
+                .intelligence_cancellations
+                .lock()
+                .await
+                .remove(&task_request_id);
+        });
+        Ok(request_id)
+    }
+
+    async fn stream_intelligence_turn(
+        &self,
+        app: &AppHandle,
+        request_id: &str,
+        organization_id: Uuid,
+        user_message: String,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<(), ApiFailure> {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let token = self.token().await?;
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut response = self
+            .client()?
+            .post(endpoint(&format!(
+                "/v1/organizations/{organization_id}/intelligence/conversation"
+            )))
+            .bearer_auth(token)
+            .json(&IntelligenceTurnRequest {
+                version: "1",
+                user_message,
+            })
+            .timeout(INTELLIGENCE_DEADLINE)
+            .send()
+            .await
+            .map_err(|_| ApiFailure::new("backend_unavailable"))?;
+        if !response.status().is_success() {
+            return Err(decode::<ErrorResponse>(response)
+                .await
+                .err()
+                .unwrap_or_else(|| ApiFailure::new("request_failed")));
+        }
+
+        let deadline = tokio::time::Instant::now() + INTELLIGENCE_DEADLINE;
+        let mut buffer = Vec::new();
+        let mut stream_state = NativeEventState::default();
+        loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let next_chunk = tokio::select! {
+                chunk = response.chunk() => chunk,
+                _ = tokio::time::sleep_until(deadline) => {
+                    return Err(ApiFailure::new("request_failed"));
+                }
+                _ = async {
+                    while !cancelled.load(Ordering::Acquire) {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                } => return Ok(()),
+            };
+            let Some(chunk) = next_chunk.map_err(|_| ApiFailure::new("request_failed"))? else {
+                if !buffer.is_empty() {
+                    process_sse_line(app, request_id, &buffer, &mut stream_state)?;
+                }
+                if !stream_state.terminal && !cancelled.load(Ordering::Acquire) {
+                    return Err(ApiFailure::new("request_failed"));
+                }
+                return Ok(());
+            };
+            for byte in chunk {
+                if byte == b'\n' {
+                    let line = buffer.strip_suffix(b"\r").unwrap_or(&buffer).to_vec();
+                    process_sse_line(app, request_id, &line, &mut stream_state)?;
+                    buffer.clear();
+                } else {
+                    buffer.push(byte);
+                    if buffer.len() > MAX_INTELLIGENCE_EVENT_BYTES {
+                        return Err(ApiFailure::new("request_failed"));
+                    }
+                }
+            }
+        }
+    }
+
+    async fn cancel_intelligence_turn(&self, request_id: &str) -> Result<(), ApiFailure> {
+        let cancellations = self.intelligence_cancellations.lock().await;
+        let Some(cancelled) = cancellations.get(request_id) else {
+            return Err(ApiFailure::new("invalid_request"));
+        };
+        cancelled.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct NativeEventState {
+    next_sequence: u64,
+    event_count: usize,
+    run_id: Option<String>,
+    correlation_id: Option<String>,
+    terminal: bool,
+}
+
+impl NativeEventState {
+    fn validate(&mut self, event: &Value) -> Result<(), ApiFailure> {
+        let kind = event
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiFailure::new("request_failed"))?;
+        if !matches!(
+            kind,
+            "run_started" | "text_delta" | "tool_result_verified" | "final_response" | "terminal"
+        ) || self.terminal
+        {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        if (self.event_count == 0 && !matches!(kind, "run_started" | "terminal"))
+            || (self.event_count > 0 && kind == "run_started")
+        {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        let run_id = event
+            .get("run_id")
+            .and_then(Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .map(|value| value.to_string())
+            .ok_or_else(|| ApiFailure::new("request_failed"))?;
+        let correlation_id = event
+            .get("correlation_id")
+            .and_then(Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .map(|value| value.to_string())
+            .ok_or_else(|| ApiFailure::new("request_failed"))?;
+        let sequence = event
+            .get("sequence")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ApiFailure::new("request_failed"))?;
+        if sequence != self.next_sequence
+            || self
+                .run_id
+                .as_ref()
+                .is_some_and(|current| current != &run_id)
+            || self
+                .correlation_id
+                .as_ref()
+                .is_some_and(|current| current != &correlation_id)
+        {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        if kind == "terminal"
+            && !matches!(
+                event.get("status").and_then(Value::as_str),
+                Some("completed" | "failed" | "denied" | "cancelled" | "timed_out")
+            )
+        {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        if event
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.chars().count() > 12_000)
+        {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        self.run_id = Some(run_id);
+        self.correlation_id = Some(correlation_id);
+        self.next_sequence += 1;
+        self.event_count += 1;
+        self.terminal = kind == "terminal";
+        Ok(())
+    }
+}
+
+fn process_sse_line(
+    app: &AppHandle,
+    request_id: &str,
+    line: &[u8],
+    state: &mut NativeEventState,
+) -> Result<(), ApiFailure> {
+    if line.is_empty() || line.starts_with(b":") || !line.starts_with(b"data:") {
+        return Ok(());
+    }
+    let raw = std::str::from_utf8(line.get(5..).unwrap_or_default())
+        .map_err(|_| ApiFailure::new("request_failed"))?
+        .trim_start();
+    if raw.is_empty() || raw == "[DONE]" {
+        return Ok(());
+    }
+    if state.event_count >= MAX_INTELLIGENCE_EVENTS {
+        return Err(ApiFailure::new("request_failed"));
+    }
+    let event: Value = serde_json::from_str(raw).map_err(|_| ApiFailure::new("request_failed"))?;
+    state.validate(&event)?;
+    app.emit(
+        "intelligence://event",
+        IntelligenceEvent { request_id, event },
+    )
+    .map_err(|_| ApiFailure::new("request_failed"))
 }
 
 fn pinned_client(certificate: reqwest::Certificate) -> Result<reqwest::Client, ApiFailure> {
@@ -546,9 +799,97 @@ pub async fn check_optional_entitlement(
     transport.check_optional_entitlement(organization).await
 }
 
+#[derive(Serialize)]
+struct IntelligenceTurnRequest<'a> {
+    version: &'a str,
+    user_message: String,
+}
+
+#[derive(Clone, Serialize)]
+struct IntelligenceEvent<'a> {
+    request_id: &'a str,
+    event: Value,
+}
+
+#[derive(Clone, Serialize)]
+struct IntelligenceFailureEvent<'a> {
+    request_id: &'a str,
+    code: String,
+    correlation_id: Option<String>,
+}
+
+#[tauri::command]
+pub async fn start_intelligence_turn(
+    organization_id: String,
+    user_message: String,
+    app: AppHandle,
+    transport: State<'_, Transport>,
+) -> Result<String, ApiFailure> {
+    let organization = parse_uuid(&organization_id)?;
+    transport
+        .start_intelligence_turn(app, organization, user_message)
+        .await
+}
+
+#[tauri::command]
+pub async fn cancel_intelligence_turn(
+    request_id: String,
+    transport: State<'_, Transport>,
+) -> Result<(), ApiFailure> {
+    let request_id = parse_uuid(&request_id)?.to_string();
+    transport.cancel_intelligence_turn(&request_id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalized_stream_requires_trusted_order_and_one_terminal_event() {
+        let mut state = NativeEventState::default();
+        let run_id = Uuid::new_v4();
+        let correlation_id = Uuid::new_v4();
+        let event = |sequence, kind, status: Option<&str>| {
+            serde_json::json!({
+                "sequence": sequence,
+                "kind": kind,
+                "run_id": run_id,
+                "correlation_id": correlation_id,
+                "status": status,
+            })
+        };
+        assert!(state.validate(&event(0, "run_started", None)).is_ok());
+        assert!(state.validate(&event(1, "text_delta", None)).is_ok());
+        assert!(state
+            .validate(&event(2, "terminal", Some("completed")))
+            .is_ok());
+        assert!(state.validate(&event(3, "text_delta", None)).is_err());
+    }
+
+    #[test]
+    fn normalized_stream_rejects_sequence_and_correlation_changes() {
+        let mut state = NativeEventState::default();
+        let run_id = Uuid::new_v4();
+        let correlation_id = Uuid::new_v4();
+        let started = serde_json::json!({
+            "sequence": 0, "kind": "run_started", "run_id": run_id,
+            "correlation_id": correlation_id,
+        });
+        assert!(state.validate(&started).is_ok());
+        let wrong_sequence = serde_json::json!({
+            "sequence": 2, "kind": "text_delta", "run_id": run_id,
+            "correlation_id": correlation_id,
+        });
+        assert!(state.validate(&wrong_sequence).is_err());
+
+        let mut second_state = NativeEventState::default();
+        assert!(second_state.validate(&started).is_ok());
+        let wrong_correlation = serde_json::json!({
+            "sequence": 1, "kind": "text_delta", "run_id": run_id,
+            "correlation_id": Uuid::new_v4(),
+        });
+        assert!(second_state.validate(&wrong_correlation).is_err());
+    }
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;

@@ -102,6 +102,33 @@ def create_tls_certificate():
     return trust_pem, certificate_pem, key_pem
 
 
+def tauri_process_environment(source=None):
+    source = os.environ if source is None else source
+    environment = {
+        key: value for key, value in source.items()
+        if not key.startswith(("S04_", "S02_TEST_AUTH_")) and key != "S02_AUTH_MODE"
+    }
+    for name in ("OPENAI_API_KEY", "S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED"):
+        environment.pop(name, None)
+    return environment
+
+
+def backend_process_environment(source=None):
+    source = os.environ if source is None else source
+    environment = {
+        key: value for key, value in source.items()
+        if not key.startswith(("S04_", "S02_TEST_AUTH_")) and key != "S02_AUTH_MODE"
+    }
+    if (
+        environment.get("S03_CLOUD_EXECUTION_ENABLED") != "1"
+        or not environment.get("OPENAI_API_KEY")
+        or not environment.get("S03_OPENAI_MODEL")
+    ):
+        for name in ("OPENAI_API_KEY", "S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED"):
+            environment.pop(name, None)
+    return environment
+
+
 def backend_config():
     trust_pem, cert_pem, key_pem = create_tls_certificate()
     bootstrap_secret = secrets.token_urlsafe(48)
@@ -113,20 +140,14 @@ def backend_config():
         "certificate_pem": cert_pem,
         "private_key_pem": key_pem,
     }
-    env = {
-        key: value for key, value in os.environ.items()
-        if not key.startswith(("S04_", "S02_TEST_AUTH_")) and key != "S02_AUTH_MODE"
-    }
+    env = tauri_process_environment()
     env["S04_BACKEND_CERT_PEM"] = trust_pem
     env["S04_DEV_BOOTSTRAP_SECRET"] = bootstrap_secret
     return config, env
 
 
 def start_backend(python, config):
-    environment = {
-        key: value for key, value in os.environ.items()
-        if not key.startswith(("S04_", "S02_TEST_AUTH_")) and key != "S02_AUTH_MODE"
-    }
+    environment = backend_process_environment()
     environment["PYTHONPATH"] = str(BACKEND_ROOT) + os.pathsep + environment.get("PYTHONPATH", "")
     process = subprocess.Popen(
         [str(python), str(DEV_SERVER)],
@@ -222,6 +243,8 @@ def run():
         config.clear()
         tauri_environment.pop("S04_DEV_BOOTSTRAP_SECRET", None)
         tauri_environment.pop("S04_BACKEND_CERT_PEM", None)
+        for name in ("OPENAI_API_KEY", "S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED"):
+            tauri_environment.pop(name, None)
 
 
 if __name__ == "__main__":

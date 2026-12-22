@@ -34,7 +34,7 @@ R4 review is required for changes that affect tool authority, credential/data ro
 
 ## Revision history
 
-- 2026-12-21: Founder authorized P02-S01 architecture and contract implementation. No Cloud or Local provider was selected for implementation, and no paid usage, credential provisioning, runtime install or model download was authorized.
+- 2026-12-21: Founder authorized P02-S01 architecture and contract implementation. No Cloud or Local provider was selected for implementation at that time; no paid usage, credential provisioning, runtime install or model download was authorized.
 
 ## P02-S02 refinement - bounded execution and tool authority
 
@@ -44,4 +44,10 @@ Validate every adapter event against the versioned contract and lifecycle: initi
 
 Correlation is created by trusted backend context and held in a bounded, thread-safe run-to-correlation registry that is removed on every completion or failure path. Provider event IDs cannot replace it. Execution limits are trusted configuration and cannot be changed by model output. Diagnostics include bounded metadata only and reuse P01 redaction.
 
-The production source archive includes the reusable contracts, adapter protocol, stream validator, orchestrator and typed tools. It excludes test adapters, synthetic evaluation datasets and evaluation helpers. This packaging does not add a production conversation endpoint or production authentication path. Live providers and model execution remain gated to S03/S04 decisions. Tool authority, provider output validation and data routing remain R4 and require separate GOV-001 review of S02 implementation evidence before readiness or S03 progression.
+The production source archive includes the reusable contracts, adapter protocol, stream validator, orchestrator and typed tools. It excludes test adapters, synthetic evaluation datasets and evaluation helpers. This packaging does not add a production conversation endpoint or production authentication path. Tool authority, provider output validation and data routing remain R4 and require separate GOV-001 review of the applicable implementation evidence.
+
+## P02-S03 refinement
+
+The founder authorized OpenAI as the initial Cloud reference adapter, without authorizing paid requests or credential provisioning. The adapter uses the provider's fixed Responses API endpoint behind the accepted `ProviderAdapter` contract and the existing pinned `httpx` transport. It translates provider events into internal events, maps provider tool aliases back to the trusted registry, and never executes a proposal. The S04 development HTTPS composition enables this route only when an explicit development flag, model setting and backend-only credential are present. The Rust layer uses a fixed organization-scoped operation; frontend code cannot select a network destination, set authorization headers, or provide identity or role data.
+
+Cloud requests use synthetic S04 data only and require the trusted execution context's `CLOUD_ALLOWED` policy. Local-only context is rejected before transmission. Live use requires a separate founder decision covering the exact model, current published pricing, token/request limits and a maximum spend. No live-model quality, Albanian-language reliability or production privacy claim follows from deterministic mocked transport tests. See ADR-011 for the S03 adapter decision and current candidate evidence.

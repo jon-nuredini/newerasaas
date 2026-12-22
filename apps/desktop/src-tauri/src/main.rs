@@ -20,7 +20,9 @@ fn main() {
                 transport::list_records,
                 transport::read_record,
                 transport::create_record,
-                transport::check_optional_entitlement
+                transport::check_optional_entitlement,
+                transport::start_intelligence_turn,
+                transport::cancel_intelligence_turn
             ])
     };
 

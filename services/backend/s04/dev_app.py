@@ -1,4 +1,5 @@
 """Opt-in, development-only composition for the native S04 workspace."""
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -6,8 +7,8 @@ from threading import Lock
 from uuid import UUID
 
 from fastapi import Header, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from s02.authorization import resolve_context
 from s02.database import request_transaction
@@ -18,35 +19,141 @@ from s02_test_auth.entitlements import MockEntitlementEvaluator
 from s02_test_auth.identity import TestIdentity
 from s04.demo_data import DEMO_ACTOR, ORGANIZATION_A, ORGANIZATION_B, configure_entitlements
 from s04.observability import emit_audit_event, emit_diagnostic, request_correlation_id
+from intelligence.business_tools import create_business_tool_registry
+from intelligence.contracts import DataRoutingPolicy
+from intelligence.openai_responses import OpenAIResponsesAdapter
+from intelligence.orchestrator import CancellationSignal, ConversationCommand, ConversationOrchestrator
+from intelligence.tools import ToolAccessError, TrustedExecutionContext
 
 
 class SessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def create_s04_demo_app(engine, signing_key: bytes, bootstrap_secret: str):
+class IntelligenceTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    version: str = Field(default="1", pattern=r"^1$")
+    user_message: str = Field(min_length=1, max_length=12_000)
+
+
+def create_s04_demo_app(
+    engine,
+    signing_key: bytes,
+    bootstrap_secret: str,
+    *,
+    cloud_adapter_override=None,
+):
     if len(signing_key) < 32 or len(bootstrap_secret) < 32:
         raise ValueError("S04 development credentials must be at least 32 bytes")
 
     identity = TestIdentity(signing_key)
     entitlements = configure_entitlements(MockEntitlementEvaluator())
+    cloud_adapter = cloud_adapter_override
+    if cloud_adapter is None:
+        cloud_enabled = os.environ.get("S03_CLOUD_EXECUTION_ENABLED") == "1"
+        api_key = os.environ.get("OPENAI_API_KEY")
+        model_id = os.environ.get("S03_OPENAI_MODEL")
+        if cloud_enabled and api_key and model_id:
+            cloud_adapter = OpenAIResponsesAdapter(api_key=api_key, model_id=model_id)
+    cloud_model_id = cloud_adapter.descriptor.model_id if cloud_adapter is not None else None
+    orchestrator = (
+        ConversationOrchestrator(
+            adapters={cloud_model_id: cloud_adapter},
+            tools=create_business_tool_registry(),
+        )
+        if cloud_adapter is not None
+        else None
+    )
+
     @asynccontextmanager
     async def lifespan(_app):
         try:
             yield
         finally:
+            if cloud_adapter is not None:
+                await cloud_adapter.aclose()
             engine.dispose()
 
     app = create_test_app(engine, identity, entitlements, lifespan=lifespan)
     app.state.s04_demo_identity = identity
     app.state.s04_demo_entitlements = entitlements
     app.state.s04_bootstrap_secret = bootstrap_secret
+    app.state.s03_cloud_enabled = orchestrator is not None
+    app.state.s03_orchestrator = orchestrator
     app.state.s04_last_session_issue = 0.0
     app.state.s04_session_lock = Lock()
 
     @app.get("/health")
     def health():
         return {"status": "ok"}
+
+    @app.post("/v1/organizations/{organization_id}/intelligence/conversation")
+    def intelligence_conversation(
+        organization_id: UUID,
+        payload: IntelligenceTurnRequest,
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        correlation_id = UUID(request_correlation_id(request))
+        actor = _actor_from_header(authorization, identity)
+        if actor is None:
+            emit_audit_event(
+                request, action="intelligence.turn", outcome="denied",
+                reason="unauthenticated",
+            )
+            return JSONResponse(
+                status_code=401,
+                content={"error": "unauthenticated", "correlation_id": str(correlation_id)},
+            )
+        if orchestrator is None:
+            return JSONResponse(
+                status_code=503,
+                content={"error": "intelligence_unavailable", "correlation_id": str(correlation_id)},
+            )
+        try:
+            context = TrustedExecutionContext.resolve(
+                engine=engine,
+                entitlements=entitlements,
+                verified_actor_id=actor,
+                requested_organization_id=organization_id,
+                correlation_id=correlation_id,
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            )
+        except ToolAccessError:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "not_found", "correlation_id": str(correlation_id)},
+            )
+        except Exception as error:
+            emit_diagnostic(
+                request, component="s03.context", error_code="context_resolution_failed",
+                exception_type=type(error).__name__,
+            )
+            return JSONResponse(
+                status_code=503,
+                content={"error": "service_unavailable", "correlation_id": str(correlation_id)},
+            )
+
+        command = ConversationCommand(model_id=cloud_model_id, user_message=payload.user_message)
+
+        async def stream_events():
+            cancellation = CancellationSignal()
+            try:
+                async for event in orchestrator.execute(command, context, cancellation):
+                    yield "data: " + event.model_dump_json() + "\n\n"
+            finally:
+                cancellation.cancel()
+
+        emit_audit_event(
+            request, action="intelligence.turn", outcome="allowed",
+            actor_id=context.actor_id, organization_id=context.organization_id,
+            reason="allowed",
+        )
+        return StreamingResponse(
+            stream_events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/__development/session")
     def issue_session(

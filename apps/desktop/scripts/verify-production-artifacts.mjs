@@ -14,6 +14,10 @@ const forbiddenMarkers = [
   'check_optional_entitlement',
   'Open validation workspace',
   'Development workspace',
+  'start_intelligence_turn',
+  'cancel_intelligence_turn',
+  'intelligence://event',
+  'intelligence://failure',
 ];
 
 function collectFrontendFiles(directory) {

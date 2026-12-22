@@ -5,6 +5,9 @@ import { App } from './App';
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: invokeMock }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn().mockResolvedValue(() => undefined),
+}));
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
     close: vi.fn(),
@@ -208,7 +211,7 @@ describe('S04 desktop workspace foundation', () => {
     expect(screen.getByText('Synthetic B record')).toBeTruthy();
   });
 
-  it('expands the composer, supports Shift+Enter, and keeps preview submission local', async () => {
+  it('expands the composer, supports Shift+Enter, and preserves drafts when native transport is unavailable', async () => {
     const user = userEvent.setup();
     render(<App />);
     const textarea = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
@@ -219,9 +222,11 @@ describe('S04 desktop workspace foundation', () => {
 
     await user.type(textarea, 'Draft');
     expect(textarea.style.height).toBe('36px');
+    await user.click(screen.getByRole('button', { name: 'Enable Cloud requests' }));
+    await user.click(textarea);
     await user.keyboard('{Enter}');
-    expect(textarea.value).toBe('Draft');
-    expect(screen.getByText(/AI is not connected/)).toBeTruthy();
+    await waitFor(() => expect(textarea.value).toBe('Draft'));
+    expect(screen.getByText(/message was not sent/)).toBeTruthy();
     await user.keyboard('{Shift>}{Enter}{/Shift}');
     expect(textarea.value).toBe('Draft\n');
     expect(textarea.style.height).toBe('96px');

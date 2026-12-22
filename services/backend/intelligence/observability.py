@@ -27,6 +27,8 @@ def emit_execution_event(
     model_id: str | None = None,
     iteration: int | None = None,
     duration_ms: int | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
 ) -> None:
     """Emit bounded metadata only; never accepts prompt, arguments or tool results."""
 
@@ -44,5 +46,7 @@ def emit_execution_event(
         "model_id": model_id,
         "iteration": iteration,
         "duration_ms": duration_ms,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
     }
     _logger.info(json.dumps(payload, sort_keys=True, separators=(",", ":")))

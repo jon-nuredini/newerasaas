@@ -1,49 +1,37 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ArrowUpIcon, ModelIcon, PaperclipIcon } from '../icons';
 import {
-  ArrowUpIcon,
-  ChevronIcon,
-  ModelIcon,
-  PaperclipIcon,
-} from '../icons';
+  cancelIntelligenceTurn,
+  listenIntelligenceEvents,
+  startIntelligenceTurn,
+} from '../workspaceApi';
+import type { IntelligenceEventEnvelope, IntelligenceFailureEnvelope } from '../workspaceApi';
 
-const models = ['Cloud model', 'Local model'];
+type ConversationMessage = { role: 'user' | 'assistant'; text: string };
+type ConversationSignal = IntelligenceEventEnvelope | IntelligenceFailureEnvelope;
 
-function moveModelMenuFocus(event: ReactKeyboardEvent<HTMLDivElement>, close: () => void) {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    close();
-    return;
-  }
-
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-  const items = Array.from(
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-  );
-  if (items.length === 0) return;
-  event.preventDefault();
-  const current = items.indexOf(document.activeElement as HTMLButtonElement);
-  const next =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? items.length - 1
-        : (current + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
-  items[next].focus();
-}
-
-export function Composer({ onNotice }: { onNotice: (message: string) => void }) {
+export function Composer({
+  organizationId,
+  onNotice,
+}: {
+  organizationId: string;
+  onNotice: (message: string) => void;
+}) {
   const [draft, setDraft] = useState('');
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [selectedModel, setSelectedModel] = useState('Model');
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [activeRequest, setActiveRequest] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [cloudEnabled, setCloudEnabled] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const modelButtonRef = useRef<HTMLButtonElement>(null);
-  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const requestRef = useRef<string | null>(null);
+  const unlistenRef = useRef<(() => void) | null>(null);
+  const organizationRef = useRef(organizationId);
+  organizationRef.current = organizationId;
 
   const resizeTextarea = useCallback(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
-
     textarea.style.height = 'auto';
     const maxHeight = Math.max(52, Math.min(window.innerHeight * 0.42, 320));
     const requiredHeight = textarea.scrollHeight;
@@ -51,9 +39,7 @@ export function Composer({ onNotice }: { onNotice: (message: string) => void }) 
     textarea.style.overflowY = requiredHeight > maxHeight + 1 ? 'auto' : 'hidden';
   }, []);
 
-  useLayoutEffect(() => {
-    resizeTextarea();
-  }, [draft, resizeTextarea]);
+  useLayoutEffect(resizeTextarea, [draft, resizeTextarea]);
 
   useEffect(() => {
     window.addEventListener('resize', resizeTextarea);
@@ -61,45 +47,137 @@ export function Composer({ onNotice }: { onNotice: (message: string) => void }) 
   }, [resizeTextarea]);
 
   useEffect(() => {
-    if (!modelMenuOpen) return;
-
-    modelMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-
-    function closeOnOutsidePointer(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !modelMenuRef.current?.contains(event.target) &&
-        !modelButtonRef.current?.contains(event.target)
-      ) {
-        setModelMenuOpen(false);
+    setMessages([]);
+    setDraft('');
+    setCloudEnabled(false);
+    setActiveRequest(null);
+    requestRef.current = null;
+    return () => {
+      const request = requestRef.current;
+      if (import.meta.env.DEV && request) {
+        void cancelIntelligenceTurn(request).catch(() => undefined);
       }
+      unlistenRef.current?.();
+      unlistenRef.current = null;
+    };
+  }, [organizationId]);
+
+  const appendDelta = useCallback((text: string) => {
+    if (!text) return;
+    setMessages((current) => {
+      const last = current.at(-1);
+      if (last?.role === 'assistant') {
+        return [...current.slice(0, -1), { ...last, text: last.text + text }];
+      }
+      return [...current, { role: 'assistant', text }];
+    });
+  }, []);
+
+  const finishRequest = useCallback(() => {
+    requestRef.current = null;
+    setActiveRequest(null);
+    unlistenRef.current?.();
+    unlistenRef.current = null;
+  }, []);
+
+  function handleSignal(signal: ConversationSignal, expectedRequest: string) {
+    if (signal.request_id !== expectedRequest) return;
+    if ('event' in signal) {
+      const event = signal.event;
+      if (event.kind === 'text_delta' && typeof event.text === 'string') {
+        appendDelta(event.text);
+      } else if (event.kind === 'terminal') {
+        finishRequest();
+        if (event.status && event.status !== 'completed' && event.status !== 'cancelled') {
+          onNotice(event.correlation_id
+            ? `The response could not be completed. Reference ${event.correlation_id.slice(0, 8)}.`
+            : 'The response could not be completed. Try again.');
+        }
+      }
+    } else {
+      finishRequest();
+      onNotice(signal.correlation_id
+        ? `The response could not be completed. Reference ${signal.correlation_id.slice(0, 8)}.`
+        : 'The response could not be completed. Try again.');
     }
-
-    document.addEventListener('pointerdown', closeOnOutsidePointer);
-    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer);
-  }, [modelMenuOpen]);
-
-  function closeModelMenu() {
-    setModelMenuOpen(false);
-    window.requestAnimationFrame(() => modelButtonRef.current?.focus());
   }
 
-  function submitPreview() {
-    if (!draft.trim()) return;
-    onNotice('AI is not connected. Your draft stayed in the composer and was not sent.');
+  async function submitMessage() {
+    const message = draft.trim();
+    if (!message || starting || activeRequest) return;
+    if (!import.meta.env.DEV) {
+      onNotice('Cloud intelligence is unavailable in this build. Your message was not sent.');
+      return;
+    }
+    if (!cloudEnabled) {
+      onNotice('Cloud is off. Select Cloud before sending. Your message stayed here.');
+      return;
+    }
+    setStarting(true);
+    setDraft('');
+    setMessages((current) => [...current, { role: 'user', text: message }]);
+    let requestId: string | null = null;
+    const queued: ConversationSignal[] = [];
+    const requestedOrganizationId = organizationId;
+    try {
+      const unlisten = await listenIntelligenceEvents(
+        (event) => {
+          if (organizationRef.current !== requestedOrganizationId) return;
+          if (requestId) handleSignal(event, requestId);
+          else queued.push(event);
+        },
+        (failure) => {
+          if (organizationRef.current !== requestedOrganizationId) return;
+          if (requestId) handleSignal(failure, requestId);
+          else queued.push(failure);
+        },
+      );
+      unlistenRef.current = unlisten;
+      requestId = await startIntelligenceTurn(organizationId, message);
+      if (organizationRef.current !== requestedOrganizationId) {
+        void cancelIntelligenceTurn(requestId).catch(() => undefined);
+        unlisten();
+        return;
+      }
+      requestRef.current = requestId;
+      setActiveRequest(requestId);
+      for (const signal of queued) handleSignal(signal, requestId);
+    } catch {
+      unlistenRef.current?.();
+      unlistenRef.current = null;
+      requestRef.current = null;
+      setMessages((current) => current.slice(0, -1));
+      setDraft(message);
+      onNotice('The message was not sent. Check the backend connection and try again.');
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  function stopResponse() {
+    const request = requestRef.current;
+    if (!import.meta.env.DEV || !request) return;
+    void cancelIntelligenceTurn(request).catch(() => undefined);
+    finishRequest();
   }
 
   function handleInputKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      if (draft.trim()) {
-        event.preventDefault();
-        submitPreview();
-      }
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && draft.trim()) {
+      event.preventDefault();
+      void submitMessage();
     }
   }
 
   return (
     <section className="composer-region" aria-label="Conversation composer">
+      <div className="conversation-messages" aria-live="polite" aria-label="Conversation">
+        {messages.map((message, index) => (
+          <p className={`conversation-message conversation-message--${message.role}`} key={`${index}-${message.role}`}>
+            {message.text}
+          </p>
+        ))}
+        {(starting || activeRequest) && <p className="conversation-status" role="status">Generating response…</p>}
+      </div>
       <div className="composer material-interactive">
         <label className="sr-only" htmlFor="message-draft">Message</label>
         <textarea
@@ -113,6 +191,7 @@ export function Composer({ onNotice }: { onNotice: (message: string) => void }) 
           aria-label="Message"
           autoComplete="off"
           spellCheck
+          disabled={Boolean(activeRequest)}
         />
         <div className="composer-controls">
           <div className="composer-control-group">
@@ -127,57 +206,32 @@ export function Composer({ onNotice }: { onNotice: (message: string) => void }) 
             </button>
             <div className="model-wrap">
               <button
-                ref={modelButtonRef}
-                className="model-button"
+                className={'model-button' + (cloudEnabled ? ' is-selected' : '')}
                 type="button"
-                aria-haspopup="menu"
-                aria-expanded={modelMenuOpen}
-                onClick={() => setModelMenuOpen((open) => !open)}
+                aria-pressed={cloudEnabled}
+                aria-label={cloudEnabled ? 'Disable Cloud requests' : 'Enable Cloud requests'}
+                disabled={!import.meta.env.DEV}
+                onClick={() => {
+                  setCloudEnabled((enabled) => !enabled);
+                  onNotice(cloudEnabled
+                    ? 'Cloud requests are off for this conversation.'
+                    : 'Cloud requests are on for this conversation. Keep validation input synthetic.');
+                }}
               >
                 <ModelIcon className="icon" />
-                <span>{selectedModel}</span>
-                <ChevronIcon
-                  className={'icon model-chevron' + (modelMenuOpen ? ' is-open' : '')}
-                />
+                <span>{import.meta.env.DEV ? (cloudEnabled ? 'Cloud on' : 'Cloud off') : 'Unavailable'}</span>
               </button>
-              {modelMenuOpen && (
-                <div
-                  className="model-menu material-floating"
-                  role="menu"
-                  aria-label="Choose a model"
-                  ref={modelMenuRef}
-                  onKeyDown={(event) => moveModelMenuFocus(event, closeModelMenu)}
-                >
-                  {models.map((model) => (
-                    <button
-                      className="model-option"
-                      type="button"
-                      role="menuitem"
-                      key={model}
-                      onClick={() => {
-                        setSelectedModel(model);
-                        closeModelMenu();
-                        onNotice(model + ' is not connected. This selection is visual only.');
-                      }}
-                    >
-                      <span>{model}</span>
-                      {selectedModel === model && <span className="model-option__selected" aria-hidden="true" />}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
-
           <button
             className="submit-button"
             type="button"
-            onClick={submitPreview}
-            disabled={!draft.trim()}
-            aria-label="Send message"
-            title={draft.trim() ? 'Send message' : 'Write a message first'}
+            onClick={activeRequest ? stopResponse : () => void submitMessage()}
+            disabled={!activeRequest && (!draft.trim() || starting || !cloudEnabled)}
+            aria-label={activeRequest ? 'Stop response' : 'Send message'}
+            title={activeRequest ? 'Stop response' : draft.trim() ? 'Send message' : 'Write a message first'}
           >
-            <ArrowUpIcon className="icon" />
+            {activeRequest ? 'Stop' : <ArrowUpIcon className="icon" />}
           </button>
         </div>
       </div>

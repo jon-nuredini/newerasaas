@@ -32,6 +32,7 @@ from intelligence.contracts import (
     StructuredProposalEvent,
     TextDeltaEvent,
     ToolProposalEvent,
+    UsageEvent,
 )
 from intelligence.observability import emit_execution_event
 from intelligence.stream_validation import (
@@ -386,6 +387,18 @@ class ConversationOrchestrator:
                                     return
                                 output.append(provider_event.text)
                                 yield emit("text_delta", text=provider_event.text)
+                            elif isinstance(provider_event, UsageEvent):
+                                emit_execution_event(
+                                    run_id=run_id,
+                                    correlation_id=context.correlation_id,
+                                    event="provider_usage_reported",
+                                    provider_id=descriptor.provider_id,
+                                    model_id=descriptor.model_id,
+                                    iteration=iteration + 1,
+                                    input_tokens=provider_event.usage.input_tokens,
+                                    output_tokens=provider_event.usage.output_tokens,
+                                    outcome="provider_reported_unverified",
+                                )
                             elif isinstance(provider_event, (ToolProposalEvent, StructuredProposalEvent)):
                                 proposals.append(provider_event)
                             elif isinstance(
@@ -568,8 +581,19 @@ class ConversationOrchestrator:
                         return
                     messages.append(
                         ConversationMessage(
+                            role=MessageRole.ASSISTANT,
+                            tool_name=tool.definition.tool_id,
+                            tool_call_id=proposal.call_reference or str(proposal.proposal_id),
+                            content=json.dumps(
+                                proposal.arguments, sort_keys=True, separators=(",", ":")
+                            ),
+                        )
+                    )
+                    messages.append(
+                        ConversationMessage(
                             role=MessageRole.TOOL,
                             tool_name=tool.definition.tool_id,
+                            tool_call_id=proposal.call_reference or str(proposal.proposal_id),
                             content=result_json,
                         )
                     )

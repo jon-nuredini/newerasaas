@@ -21,6 +21,7 @@ def test_s02_07_production_exclusion(tmp_path):
         assert set(archive.namelist()) == set(FILES) | {"__main__.py"}
         assert not any("s02_test_auth" in name for name in archive.namelist())
         assert not any(name.startswith("s04/dev_") for name in archive.namelist())
+        assert "intelligence/openai_responses.py" not in archive.namelist()
         assert {
             "intelligence/contracts.py",
             "intelligence/protocols.py",
@@ -65,6 +66,11 @@ def test_s02_07_production_exclusion(tmp_path):
             token = TestIdentity(secrets.token_bytes(32)).issue(UUID(int=101))
             assert client.get("/v1/organizations/00000000-0000-0000-0000-0000000000c9/context",
                               headers={"Authorization": "Bearer " + token}).status_code == 404
+            assert client.post(
+                "/v1/organizations/00000000-0000-0000-0000-0000000000c9/intelligence/conversation",
+                json={"user_message": "must not enter the production foundation"},
+                headers={"Authorization": "Bearer " + token},
+            ).status_code == 404
     finally:
         process.terminate()
         process.wait(timeout=10)

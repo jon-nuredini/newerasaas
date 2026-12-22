@@ -22,6 +22,7 @@ AuditAction = Literal[
     "records.create",
     "entitlement.check",
     "development.session",
+    "intelligence.turn",
     "request.invalid",
 ]
 AuditOutcome = Literal["allowed", "denied", "failed"]
@@ -151,6 +152,8 @@ def action_for_request(request: Request) -> AuditAction:
         return "organization.context"
     if method == "GET" and path.endswith("/development/entitlements/forecasting"):
         return "entitlement.check"
+    if method == "POST" and "/intelligence/conversation" in path:
+        return "intelligence.turn"
     if "/records" in path:
         suffix = path.rsplit("/records", 1)[1]
         if method == "GET":

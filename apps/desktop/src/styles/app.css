@@ -554,6 +554,43 @@ textarea:focus:not(:focus-visible) {
   margin-top: 29px;
 }
 
+.conversation-messages {
+  display: grid;
+  max-height: min(42vh, 360px);
+  gap: 12px;
+  overflow-y: auto;
+  margin-bottom: 18px;
+}
+
+.conversation-message {
+  max-width: min(92%, 680px);
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.conversation-message--user {
+  justify-self: end;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px 16px 5px 16px;
+  background: var(--surface-secondary);
+}
+
+.conversation-message--assistant {
+  justify-self: start;
+  padding: 2px 0;
+}
+
+.conversation-status {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .workspace-panel {
   width: 100%;
   margin-top: 27px;

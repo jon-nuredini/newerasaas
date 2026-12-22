@@ -69,6 +69,7 @@ class ConversationMessage(ContractModel):
     role: MessageRole
     content: str = Field(max_length=12_000)
     tool_name: str | None = Field(default=None, max_length=128)
+    tool_call_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class ToolDefinition(ContractModel):
@@ -114,8 +115,8 @@ class FinishReason(StrEnum):
 
 
 class UsageMetadata(ContractModel):
-    input_tokens: int | None = Field(default=None, ge=0)
-    output_tokens: int | None = Field(default=None, ge=0)
+    input_tokens: int | None = Field(default=None, ge=0, le=100_000_000)
+    output_tokens: int | None = Field(default=None, ge=0, le=100_000_000)
     reported_cost: float | None = Field(default=None, ge=0)
 
 
@@ -135,6 +136,7 @@ class ToolCallProposal(ContractModel):
     proposal_id: UUID
     tool_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
     tool_schema_version: str = Field(min_length=1, max_length=32)
+    call_reference: str | None = Field(default=None, min_length=1, max_length=256)
     arguments: dict[str, JsonValue]
 
     @field_validator("arguments")

@@ -89,7 +89,7 @@ export function App() {
         <main className="workspace" id="main-content">
           <div className="home-composition">
             <h1 className="welcome-title">What would you like to work on?</h1>
-            <Composer key={conversationKey} onNotice={showNotice} />
+          <Composer key={conversationKey} organizationId={organization.id} onNotice={showNotice} />
           </div>
         </main>
       </div>

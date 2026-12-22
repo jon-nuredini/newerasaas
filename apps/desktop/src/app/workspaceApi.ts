@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
 export interface WorkspaceContext {
   actor_id: string;
@@ -29,6 +30,43 @@ export function createWorkspaceRecord(organizationId: string, value: string) {
 
 export function checkOptionalEntitlement(organizationId: string) {
   return invoke<void>('check_optional_entitlement', { organizationId });
+}
+
+export interface IntelligenceEventEnvelope {
+  request_id: string;
+  event: {
+    kind: string;
+    text?: string | null;
+    status?: string | null;
+    error_code?: string | null;
+    sequence: number;
+    run_id: string;
+    correlation_id: string;
+  };
+}
+
+export interface IntelligenceFailureEnvelope {
+  request_id: string;
+  code: string;
+  correlation_id?: string | null;
+}
+
+export function startIntelligenceTurn(organizationId: string, userMessage: string) {
+  return invoke<string>('start_intelligence_turn', { organizationId, userMessage });
+}
+
+export function cancelIntelligenceTurn(requestId: string) {
+  return invoke<void>('cancel_intelligence_turn', { requestId });
+}
+
+export function listenIntelligenceEvents(
+  onEvent: (event: IntelligenceEventEnvelope) => void,
+  onFailure: (failure: IntelligenceFailureEnvelope) => void,
+) {
+  return Promise.all([
+    listen<IntelligenceEventEnvelope>('intelligence://event', (message) => onEvent(message.payload)),
+    listen<IntelligenceFailureEnvelope>('intelligence://failure', (message) => onFailure(message.payload)),
+  ]).then((unlisteners) => () => unlisteners.forEach((unlisten) => unlisten()));
 }
 
 export interface DesktopCommandFailure {
