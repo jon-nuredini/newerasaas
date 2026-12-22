@@ -6,7 +6,7 @@
 - **Validation level:** Change / P02-S02 candidate.
 - **Date:** 2026-12-21.
 - **Branch / base:** `codex/p02-intelligence`, accepted main `b46273c3054ca89a228429cea5947929c2a25c8b`.
-- **Source candidate:** `2c53173ed3516be12798045e052529f738256333` (focused F01/F02 remediation, published to `codex/p02-intelligence`); documentation handoff and exact-revision CI are pending.
+- **Source candidate:** `057a21937e63a9b82b5ac0f596a10b7101aa3fe1` (focused F01/F02 remediation, published to `codex/p02-intelligence`); documentation handoff and exact-revision CI are pending.
 - **Risk:** R4. The slice crosses model-output validation, business tool authority, P01 authorization, tenant isolation, provider routing and cancellation boundaries.
 - **Summary:** Implemented a bounded provider-independent engine, strict adapter lifecycle validation, trusted correlation registry, versioned read-only tool registry, P01 execution-time authorization, rental and agency synthetic reads, redacted observability and trajectory-evaluation fixtures. No live provider, paid API call, credential, model download or inference runtime was introduced. Deterministic adapter/test evidence is not live-model evidence.
 
@@ -39,7 +39,7 @@
 | npm dependency advisory check | `npm audit --audit-level=moderate` | 0 vulnerabilities | PASS | No dependency manifests or lockfiles changed. |
 | Backend dependency audit | Locked CI dependency advisory check | PASS | PASS | PostgreSQL security job passed the locked dependency advisory check; local pip-audit was unavailable. |
 | Prior exact-revision CI | GitHub Actions `50914942563` on `b896dc56b539e30a9cc183d7fa6b07cfaed88767`; handoff run `50919413270` on `963e22df3f4b964dbbdb50bf5d2ca0a41f2d7903` | Both prior revisions passed Windows, Linux and PostgreSQL jobs | PASS, historical | These results predate the F01/F02 source correction and do not validate it. |
-| F01/F02 exact-revision Windows/Linux/PostgreSQL CI | Pending for source `2c53173ed3516be12798045e052529f738256333` and final docs handoff | Not run yet | BLOCKED | Run on the published final handoff before independent review. |
+| F01/F02 exact-revision Windows/Linux/PostgreSQL CI | Pending for source `057a21937e63a9b82b5ac0f596a10b7101aa3fe1` and final docs handoff | Not run yet | BLOCKED | Run on the published final handoff before independent review. Previous remediation revisions are not evidence for this final source. |
 
 ## 7. Focused F01/F02 remediation evidence
 
@@ -50,9 +50,9 @@
 
 ### F01 correction
 
-`stream_validation.py` now bounds adapter cancellation cleanup and iterator closure. A task that remains pending after the cleanup grace is retained by a per-orchestrator `AdapterWorkTracker`, which stores only task references and removes them on completion while consuming late exceptions. The default maximum is two unfinished adapter tasks. At capacity, a new model stream fails closed with `adapter_capacity_exhausted`. The run's terminal outcome and correlation mapping end independently of resistant adapter cleanup. Late proposals and results cannot return to the completed orchestration loop or trigger tool dispatch.
+`stream_validation.py` now bounds adapter cancellation cleanup and iterator closure. A task that remains pending after the cleanup grace is retained by a per-orchestrator `AdapterWorkTracker`, which stores only task references and removes them on completion while consuming late exceptions. Adapter task capacity is reserved atomically before `__anext__()` starts, and remains occupied through resistant cancellation until completion. The default maximum is four active or unfinished adapter tasks. At capacity, a new model stream fails closed with `adapter_capacity_exhausted`. The run's terminal outcome and correlation mapping end independently of resistant adapter cleanup. Late proposals and results cannot return to the completed orchestration loop or trigger tool dispatch.
 
-The focused tests cover cooperative timeout, cancellation-resistant timeout, explicit cancellation, stalled iterator cleanup, one terminal event, late completion, capacity exhaustion, correlation cleanup, and recovery after the adapter eventually completes. The focused suite passed 56 tests; the full backend suite passed 124 tests on PostgreSQL 17.12.
+The focused tests cover cooperative timeout, cancellation-resistant timeout, explicit cancellation, stalled iterator cleanup, one terminal event, late completion and exception, atomic capacity exhaustion, correlation cleanup, and recovery after the adapter eventually completes. The focused suite passed 57 tests; the full backend suite passed 125 tests on PostgreSQL 17.12.
 
 In-process Python cannot forcibly terminate an arbitrary cancellation-resistant coroutine or blocking provider call. An unfinished task remains accounted for and may retain provider coroutine frame data until it exits. Repeated resistant work exhausts bounded capacity and causes safe rejection. Subprocess isolation or provider-specific transport termination remains a later requirement only if stronger hard-stop guarantees are required; it was not introduced here.
 

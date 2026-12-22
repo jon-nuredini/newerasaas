@@ -15,7 +15,7 @@ S01 accepted candidate: `bff8421f4cc60038450400de377231dbb5cc8c71`
 
 S02 original source: `b896dc56b539e30a9cc183d7fa6b07cfaed88767`.
 
-F01/F02 remediation source: `2c53173ed3516be12798045e052529f738256333`.
+F01/F02 remediation source: `057a21937e63a9b82b5ac0f596a10b7101aa3fe1`.
 
 S02 handoff revision: the documentation-only descendant at the published branch head; verify its exact hash and clean remote state before review.
 
