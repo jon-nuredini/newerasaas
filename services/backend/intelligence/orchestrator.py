@@ -35,6 +35,7 @@ from intelligence.contracts import (
 )
 from intelligence.observability import emit_execution_event
 from intelligence.stream_validation import (
+    AdapterWorkTracker,
     StreamCancelled,
     StreamTimedOut,
     StreamValidationError,
@@ -99,6 +100,7 @@ class ExecutionLimits:
     output_characters: int = 12_000
     maximum_stream_events_per_turn: int = 256
     maximum_concurrent_runs: int = 4
+    maximum_unfinished_adapter_tasks: int = 2
 
     def __post_init__(self) -> None:
         values = (
@@ -112,6 +114,7 @@ class ExecutionLimits:
             self.output_characters,
             self.maximum_stream_events_per_turn,
             self.maximum_concurrent_runs,
+            self.maximum_unfinished_adapter_tasks,
         )
         if any(value <= 0 for value in values):
             raise ValueError("execution limits must be positive")
@@ -212,6 +215,9 @@ class ConversationOrchestrator:
             limits.maximum_concurrent_runs
         )
         self._slots = asyncio.Semaphore(limits.maximum_concurrent_runs)
+        self._unfinished_adapter_work = AdapterWorkTracker(
+            limits.maximum_unfinished_adapter_tasks
+        )
 
     async def execute(
         self,
@@ -371,6 +377,7 @@ class ConversationOrchestrator:
                             descriptor=descriptor,
                             timeout_ms=request.timeout_ms,
                             maximum_events=self._limits.maximum_stream_events_per_turn,
+                            unfinished_work=self._unfinished_adapter_work,
                         ):
                             if isinstance(provider_event, TextDeltaEvent):
                                 output_characters += len(provider_event.text)
@@ -398,7 +405,12 @@ class ConversationOrchestrator:
                             event="stream_rejected",
                             error_code=error.code,
                         )
-                        yield terminal(ExecutionStatus.FAILED, "invalid_provider_stream")
+                        error_code = (
+                            "adapter_capacity_exhausted"
+                            if error.code == "adapter_capacity_exhausted"
+                            else "invalid_provider_stream"
+                        )
+                        yield terminal(ExecutionStatus.FAILED, error_code)
                         return
                     except Exception as error:
                         emit_execution_event(

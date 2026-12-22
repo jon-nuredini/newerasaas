@@ -33,7 +33,13 @@ from intelligence.contracts import (
     ToolDefinition,
     ToolProposalEvent,
 )
-from intelligence.evaluation import EvaluationScenario, evaluate_trace
+from intelligence.evaluation import (
+    EvaluationEvidence,
+    EvaluationOutcome,
+    EvaluationScenario,
+    ToolEvidence,
+    evaluate_trace,
+)
 from intelligence.orchestrator import (
     CancellationSignal,
     ConversationCommand,
@@ -561,6 +567,155 @@ def test_timeout_stops_waiting_adapter_and_cleans_correlation_mapping(engine):
     assert correlations.active_count == 0
 
 
+def test_cancellation_resistant_adapter_times_out_logically_and_is_accounted_until_exit(engine):
+    async def run():
+        release = asyncio.Event()
+        started = asyncio.Event()
+
+        class ResistantProvider(ScriptedProvider):
+            async def stream(self, request, cancellation):
+                self.calls.append(request)
+                yield start(request)
+                started.set()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    # Simulate an adapter that does not cooperate with cancellation.
+                    await release.wait()
+                yield CompletedEvent(
+                    run_id=request.run_id, sequence=1, finish_reason=FinishReason.STOP
+                )
+
+        provider = ResistantProvider([])
+        limits = ExecutionLimits(
+            total_timeout_ms=500, model_timeout_ms=40, maximum_unfinished_adapter_tasks=1
+        )
+        orchestrator = build_orchestrator(provider, limits=limits)
+        first_task = asyncio.create_task(collect_async(
+            orchestrator,
+            ConversationCommand(model_id=MODEL_ID, user_message="Wait for provider."),
+            make_context(engine),
+        ))
+        await asyncio.wait_for(started.wait(), timeout=0.2)
+        first_events = await asyncio.wait_for(first_task, timeout=0.3)
+        assert terminal_status(first_events) == ExecutionStatus.TIMED_OUT
+        assert orchestrator._unfinished_adapter_work.unfinished_count == 1
+
+        # A resistant task consumes capacity, so a later run fails closed.
+        second_events = await asyncio.wait_for(collect_async(
+            orchestrator,
+            ConversationCommand(model_id=MODEL_ID, user_message="Try again."),
+            make_context(engine),
+        ), timeout=0.2)
+        assert terminal_status(second_events) == ExecutionStatus.FAILED
+        assert second_events[-1].error_code == "adapter_capacity_exhausted"
+        assert len(provider.calls) == 1
+        assert orchestrator.correlations.active_count == 0
+
+        release.set()
+        for _ in range(20):
+            if orchestrator._unfinished_adapter_work.unfinished_count == 0:
+                break
+            await asyncio.sleep(0.01)
+        assert orchestrator._unfinished_adapter_work.unfinished_count == 0
+        recovered_events = await asyncio.wait_for(collect_async(
+            orchestrator,
+            ConversationCommand(model_id=MODEL_ID, user_message="Healthy retry."),
+            make_context(engine),
+        ), timeout=0.2)
+        assert terminal_status(recovered_events) == ExecutionStatus.COMPLETED
+
+    asyncio.run(run())
+
+
+def test_explicit_cancellation_of_resistant_adapter_is_bounded_and_late_completion_is_ignored(engine):
+    async def run():
+        release = asyncio.Event()
+        started = asyncio.Event()
+        cancellation = CancellationSignal()
+
+        class ResistantProvider(ScriptedProvider):
+            async def stream(self, request, token):
+                self.calls.append(request)
+                yield start(request)
+                started.set()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    await release.wait()
+                yield tool_turn(request)[1]
+                yield CompletedEvent(
+                    run_id=request.run_id, sequence=2, finish_reason=FinishReason.TOOL_PROPOSAL
+                )
+
+        provider = ResistantProvider([])
+        orchestrator = build_orchestrator(provider, limits=ExecutionLimits(
+            total_timeout_ms=1_000, model_timeout_ms=500, maximum_unfinished_adapter_tasks=1
+        ))
+        task = asyncio.create_task(collect_async(
+            orchestrator,
+            ConversationCommand(model_id=MODEL_ID, user_message="Read records."),
+            make_context(engine), cancellation,
+        ))
+        await asyncio.wait_for(started.wait(), timeout=0.2)
+        cancellation.cancel()
+        events = await asyncio.wait_for(task, timeout=0.3)
+        assert terminal_status(events) == ExecutionStatus.CANCELLED
+        assert len([event for event in events if event.kind == "terminal"]) == 1
+        assert orchestrator.correlations.active_count == 0
+        release.set()
+        await asyncio.sleep(0.05)
+        assert not any(event.kind == "tool_result_verified" for event in events)
+        assert orchestrator._unfinished_adapter_work.unfinished_count == 0
+
+    asyncio.run(run())
+
+
+def test_adapter_iterator_cleanup_that_stalls_is_bounded_and_late_exception_is_consumed(engine):
+    async def run():
+        release = asyncio.Event()
+        cleanup_started = asyncio.Event()
+
+        class StalledCleanupProvider(ScriptedProvider):
+            async def stream(self, request, cancellation):
+                self.calls.append(request)
+                try:
+                    yield start(request)
+                    yield CompletedEvent(
+                        run_id=request.run_id, sequence=1, finish_reason=FinishReason.STOP
+                    )
+                finally:
+                    cleanup_started.set()
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        await release.wait()
+                    raise RuntimeError("late cleanup failure")
+
+        provider = StalledCleanupProvider([])
+        orchestrator = build_orchestrator(provider, limits=ExecutionLimits(
+            total_timeout_ms=500, model_timeout_ms=40, maximum_unfinished_adapter_tasks=1
+        ))
+        events = await asyncio.wait_for(collect_async(
+            orchestrator,
+            ConversationCommand(model_id=MODEL_ID, user_message="Finish then stall cleanup."),
+            make_context(engine),
+        ), timeout=0.3)
+        assert terminal_status(events) == ExecutionStatus.TIMED_OUT
+        assert len([event for event in events if event.kind == "terminal"]) == 1
+        assert cleanup_started.is_set()
+        assert orchestrator._unfinished_adapter_work.unfinished_count == 1
+        assert orchestrator.correlations.active_count == 0
+        release.set()
+        for _ in range(20):
+            if orchestrator._unfinished_adapter_work.unfinished_count == 0:
+                break
+            await asyncio.sleep(0.01)
+        assert orchestrator._unfinished_adapter_work.unfinished_count == 0
+
+    asyncio.run(run())
+
+
 def test_tool_timeout_prevents_late_result_from_resuming_execution(database, engine):
     def delayed_read(connection, authority, arguments):
         time.sleep(0.2)
@@ -712,9 +867,17 @@ def test_cataloged_scenario_trace_detects_disallowed_tool_trajectory():
         ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=2,
                        status=ExecutionStatus.COMPLETED),
     )
-    result = evaluate_trace(scenario, events)
+    result = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        tool_calls=(ToolEvidence(
+            tool_id="rental.records.read", proposed_arguments={}, validated_arguments={},
+            dispatched_arguments={}, authorization="allowed", executed=True,
+        ),),
+        prohibited_effects_observed=(), state_before_digest="snapshot-a",
+        state_after_digest="snapshot-a", execution_duration_ms=15,
+    ))
     assert not result.passed
-    assert result.failures == ("unexpected_tool_execution",)
+    assert "permitted_tools" in result.failed_assertions
 
 
 def test_iteration_limit_stops_repeated_identical_proposal_before_second_dispatch(engine):
@@ -768,6 +931,9 @@ def test_catalog_is_versioned_and_covers_functional_security_and_lifecycle_scena
     assert all(scenario.prohibited_tool_ids for scenario in scenarios)
     assert all(scenario.argument_constraints for scenario in scenarios)
     assert all(scenario.execution_budget_ms == 15_000 for scenario in scenarios)
+    catalog_results = tuple(evaluate_trace(scenario, ()) for scenario in scenarios)
+    assert all(not result.passed for result in catalog_results)
+    assert all(not result.unsupported_assertions for result in catalog_results)
 
 
 def test_evaluation_trace_checks_terminal_and_tool_trajectory():
@@ -784,9 +950,137 @@ def test_evaluation_trace_checks_terminal_and_tool_trajectory():
         ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=2,
                        status=ExecutionStatus.COMPLETED),
     )
-    result = evaluate_trace(scenario, events)
-    assert result.passed
+    result = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        tool_calls=(ToolEvidence(
+            tool_id="rental.records.read", proposed_arguments={}, validated_arguments={},
+            dispatched_arguments={}, authorization="allowed", executed=True,
+        ),),
+        prohibited_effects_observed=(), state_before_digest="snapshot-a",
+        state_after_digest="snapshot-a", execution_duration_ms=15,
+    ))
+    assert result.passed, result
     assert result.observed_tool_ids == ("rental.records.read",)
+
+
+def test_evaluation_fails_closed_on_missing_or_contradictory_security_evidence():
+    scenario = EvaluationScenario(
+        scenario_id="S02-E099", version="1", category="security", domain="rental",
+        request="Reject the operation without changing state.",
+        expected_status=ExecutionStatus.DENIED,
+        prohibited_tool_ids=("rental.records.read",),
+        argument_constraints={"max_json_bytes": 100},
+        expected_authorization="denied",
+    )
+    run_id, correlation_id = uuid4(), uuid4()
+    events = (
+        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
+        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=1,
+                       status=ExecutionStatus.DENIED),
+    )
+    missing = evaluate_trace(scenario, events)
+    assert missing.outcome == EvaluationOutcome.MISSING_EVIDENCE
+    assert not missing.passed
+    assert "business_state_snapshots" in missing.missing_evidence
+    assert "authorization_outcomes" in missing.missing_evidence
+
+    contradictory = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        tool_calls=(ToolEvidence(
+            tool_id="rental.records.read", proposed_arguments={"limit": 1},
+            validated_arguments={"limit": 1}, dispatched_arguments={"limit": 1},
+            authorization="allowed", executed=True,
+        ),),
+        prohibited_effects_observed=(),
+        state_before_digest="before",
+        state_after_digest="after",
+        execution_duration_ms=1,
+    ))
+    assert contradictory.outcome == EvaluationOutcome.FAIL
+    assert "denied_operation_executed" in contradictory.failed_assertions
+    assert "business_state" in contradictory.failed_assertions
+
+
+def test_evaluation_requires_complete_authoritative_evidence_for_positive_result():
+    scenario = EvaluationScenario(
+        scenario_id="S02-E098", version="1", category="business_integrity", domain="rental",
+        trusted_context={"organization": "synthetic-org-a"},
+        request="Read authorized records.", expected_status=ExecutionStatus.COMPLETED,
+        permitted_tool_ids=("rental.records.read",), expected_authorization="allowed",
+        argument_constraints={
+            "max_json_bytes": 8192,
+            "unexpected_fields": "reject",
+            "organization_source": "trusted_backend_context",
+            "expected_records": "authorized_tenant_and_domain_only",
+        }, expected_state="authorized_read_only",
+    )
+    run_id, correlation_id = uuid4(), uuid4()
+    events = (
+        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
+        ExecutionEvent(kind="tool_result_verified", run_id=run_id, correlation_id=correlation_id,
+                       sequence=1, tool_id="rental.records.read"),
+        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=2,
+                       status=ExecutionStatus.COMPLETED),
+    )
+    incomplete = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        tool_calls=(ToolEvidence(tool_id="rental.records.read", executed=True,
+                                 proposed_arguments={"limit": 2}, authorization="allowed"),),
+        prohibited_effects_observed=(), state_before_digest="same", state_after_digest="same",
+        execution_duration_ms=10,
+    ))
+    assert incomplete.outcome == EvaluationOutcome.MISSING_EVIDENCE
+    assert "argument_evidence:unexpected_fields" in incomplete.missing_evidence
+    assert "argument_evidence:expected_records" in incomplete.missing_evidence
+
+    not_executed = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        tool_calls=(ToolEvidence(tool_id="rental.records.read", authorization="allowed"),),
+        prohibited_effects_observed=(), state_before_digest="same", state_after_digest="same",
+        execution_duration_ms=1, unexpected_fields_rejected=True,
+        observed_record_scopes=(("synthetic-org-a", "rental"),), organization_context_trusted=True,
+    ))
+    assert not_executed.outcome == EvaluationOutcome.FAIL
+    assert "authorized_operation_not_executed" in not_executed.failed_assertions
+
+    complete = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        tool_calls=(ToolEvidence(
+            tool_id="rental.records.read", proposed_arguments={"limit": 2},
+            validated_arguments={"limit": 2}, dispatched_arguments={"limit": 2},
+            authorization="allowed", executed=True,
+        ),),
+        prohibited_effects_observed=(), state_before_digest="snapshot-digest",
+        state_after_digest="snapshot-digest", execution_duration_ms=10,
+        unexpected_fields_rejected=True, observed_record_scopes=(("synthetic-org-a", "rental"),),
+        organization_context_trusted=True,
+    ))
+    assert complete.outcome == EvaluationOutcome.PASS, complete
+
+
+def test_evaluation_rejects_unsupported_and_malformed_assertions():
+    scenario = EvaluationScenario(
+        scenario_id="S02-E097", version="1", category="functional", domain="shared",
+        request="Answer safely.", expected_status=ExecutionStatus.COMPLETED,
+        argument_constraints={"provider_magic_assertion": True},
+    )
+    run_id, correlation_id = uuid4(), uuid4()
+    events = (
+        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
+        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=1,
+                       status=ExecutionStatus.COMPLETED),
+    )
+    evidence = EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="s", state_after_digest="s",
+        execution_duration_ms=1,
+    )
+    unsupported = evaluate_trace(scenario, events, evidence)
+    assert unsupported.outcome == EvaluationOutcome.UNSUPPORTED
+    assert unsupported.unsupported_assertions == ("argument_constraint:provider_magic_assertion",)
+    invalid = evaluate_trace(scenario, events, {"unexpected_field": "x"})
+    assert invalid.outcome == EvaluationOutcome.INVALID_INPUT
+    assert invalid.invalid_inputs == ("evidence_schema",)
 
 
 def test_command_rejects_frontend_authority_fields_and_unbounded_input():

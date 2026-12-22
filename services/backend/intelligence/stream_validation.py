@@ -43,15 +43,68 @@ class StreamTimedOut(Exception):
     pass
 
 
+class AdapterWorkCapacityExhausted(Exception):
+    """No new adapter operation may start while resistant work occupies all slots."""
+
+
+class AdapterWorkTracker:
+    """Bound unfinished provider tasks without retaining request or conversation data."""
+
+    def __init__(self, maximum_unfinished: int):
+        if maximum_unfinished <= 0:
+            raise ValueError("maximum_unfinished must be positive")
+        self.maximum_unfinished = maximum_unfinished
+        self._unfinished: set[asyncio.Task] = set()
+        self._generation = 0
+
+    @property
+    def unfinished_count(self) -> int:
+        return len(self._unfinished)
+
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+    def ensure_capacity(self) -> None:
+        if len(self._unfinished) >= self.maximum_unfinished:
+            raise AdapterWorkCapacityExhausted
+
+    def contain(self, task: asyncio.Task) -> None:
+        if task.done():
+            self._consume(task)
+            return
+        if task not in self._unfinished:
+            self._unfinished.add(task)
+            self._generation += 1
+            task.add_done_callback(self._finished)
+
+    def _finished(self, task: asyncio.Task) -> None:
+        self._unfinished.discard(task)
+        self._consume(task)
+
+    @staticmethod
+    def _consume(task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        with contextlib.suppress(BaseException):
+            task.exception()
+
+
 async def _poll_cancellation(token: CancellationToken) -> None:
     while not token.is_cancelled:
         await asyncio.sleep(0.02)
 
 
-async def _next_event(iterator, cancellation: CancellationToken, deadline: float):
+async def _next_event(
+    iterator,
+    cancellation: CancellationToken,
+    deadline: float,
+    unfinished_work: AdapterWorkTracker,
+):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise StreamTimedOut
+    unfinished_work.ensure_capacity()
     event_task = asyncio.create_task(iterator.__anext__())
     cancel_task = asyncio.create_task(_poll_cancellation(cancellation))
     try:
@@ -62,14 +115,23 @@ async def _next_event(iterator, cancellation: CancellationToken, deadline: float
             raise StreamTimedOut
         if cancel_task in done:
             raise StreamCancelled
+        if time.monotonic() >= deadline:
+            raise StreamTimedOut
         return await event_task
     finally:
-        for task in (event_task, cancel_task):
-            if not task.done():
-                task.cancel()
-        for task in (event_task, cancel_task):
-            with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
-                await task
+        if not event_task.done():
+            event_task.cancel()
+            done, _ = await asyncio.wait({event_task}, timeout=0.05)
+            if not done:
+                unfinished_work.contain(event_task)
+        elif not event_task.cancelled():
+            # Consume an exception even when cancellation or timeout won the race.
+            with contextlib.suppress(BaseException):
+                event_task.exception()
+        if not cancel_task.done():
+            cancel_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await cancel_task
 
 
 async def validated_adapter_stream(
@@ -80,6 +142,7 @@ async def validated_adapter_stream(
     descriptor: ModelDescriptor,
     timeout_ms: int,
     maximum_events: int,
+    unfinished_work: AdapterWorkTracker | None = None,
 ) -> AsyncIterator[StreamEvent]:
     """Yield only schema-valid events with trusted run/provider identity and ordering.
 
@@ -88,7 +151,9 @@ async def validated_adapter_stream(
     events therefore cannot cause a tool call.
     """
 
+    unfinished_work = unfinished_work or AdapterWorkTracker(maximum_unfinished=1)
     iterator = adapter.stream(request, cancellation).__aiter__()
+    cleanup_generation = unfinished_work.generation
     deadline = time.monotonic() + timeout_ms / 1000
     expected_sequence = 0
     event_count = 0
@@ -101,13 +166,15 @@ async def validated_adapter_stream(
             if cancellation.is_cancelled:
                 raise StreamCancelled
             try:
-                raw = await _next_event(iterator, cancellation, deadline)
+                raw = await _next_event(iterator, cancellation, deadline, unfinished_work)
             except StopAsyncIteration:
                 break
             except StreamCancelled:
                 raise
             except StreamTimedOut:
                 raise
+            except AdapterWorkCapacityExhausted as error:
+                raise StreamValidationError("adapter_capacity_exhausted") from error
             except Exception as error:
                 raise StreamValidationError("adapter_interrupted") from error
 
@@ -168,6 +235,14 @@ async def validated_adapter_stream(
             raise StreamValidationError("terminal_event_missing")
     finally:
         close = getattr(iterator, "aclose", None)
-        if close is not None:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.wait_for(close(), timeout=0.1)
+        if close is not None and unfinished_work.generation == cleanup_generation:
+            close_task = asyncio.create_task(close())
+            done, _ = await asyncio.wait({close_task}, timeout=0.05)
+            if not done:
+                close_task.cancel()
+                done, _ = await asyncio.wait({close_task}, timeout=0.05)
+                if not done:
+                    unfinished_work.contain(close_task)
+            if close_task.done() and not close_task.cancelled():
+                with contextlib.suppress(BaseException):
+                    close_task.exception()
