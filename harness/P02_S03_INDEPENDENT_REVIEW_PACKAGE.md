@@ -88,6 +88,10 @@ The S03 test runner previously inherited its parent environment, including an AP
 
 Historical attribution remains unresolved. The encrypted file has aggregate counters only, no per-request records, and process-creation logs around its write were unavailable. The current desktop/HMR/PostgreSQL processes started later. The owner must inspect provider Usage records around `2026-12-23 16:03Z` if they want external-call corroboration. No credential was read, no external provider request was sent, and the ledger was not reset or modified. Review prospective isolation separately from attribution of the older counters. Do not resume live Cloud requests until the discrepancy has an evidence-based disposition.
 
+### Published candidate and CI update
+
+The source correction was published as `862f4d79cda932e90517c9ba9ada2982f332aaf9`; the candidate and handoff revision at the time of exact-revision CI was `e42307df5d9477865b3c3d7ad65d34b03d797255`. GitHub Actions run `51382032365` passed all jobs: Windows `checks`, Linux `desktop-linux`, and `postgres-security`. The run covered native builds, frontend checks, Python backend tests, restricted PostgreSQL validation, dependency checks, and production artifact validation. A Node 20 action deprecation annotation was emitted because those actions were run under Node 24; no job failed for it. These revisions and results replace the preceding local-unpublished status. Source remains unchanged after the recorded source commit. The historic budget discrepancy remains unresolved and is a required review topic.
+
 ## Required reviewer output
 
 Return a GOV-001 verdict: APPROVE, REQUIRE CHANGES, REJECT or BLOCKED. Findings must include severity, source location, concrete failure mechanism, reproduction, impact, minimum correction and blocking status. Separate source defects, missing native deterministic execution, missing live evidence and deferred S04/S07 obligations. Do not mark S03 accepted, authorize S04 or claim production readiness.
