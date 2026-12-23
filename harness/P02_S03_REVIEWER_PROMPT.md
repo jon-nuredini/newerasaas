@@ -1,5 +1,11 @@
 # P02-S03 Independent GOV-001 Security Review
 
+## Disposition note - 2026-12-22
+
+The founder reports that the separate review returned GOV-001 **APPROVE** for activation preparation on candidate `b0c79abefa6154111a111f0b6da1199ef0848239` (source `adb09c7270a97dfff639b43bd12e2ad0f118ed9b`). Reviewer: GPT-6 Codex, session `01a29fdd-248a-7713-ac26-39696de8bf47`, with no S03 implementation participation. Exact-revision CI `51182843190` passed all Windows native, Linux desktop and restricted PostgreSQL jobs. This approval is not formal S03 acceptance. Remaining activation evidence limitations include native mid-stream cancellation reproduction and the absence of live provider trials.
+
+The instructions below are the historical review assignment and evidence checklist. Do not issue a second verdict solely from this prompt; use the founder-reported final disposition above unless a concrete regression or new evidence is supplied.
+
 You are a separate AI security reviewer. Do not defend the implementation. First disclose your model, session provenance, and whether you participated in S03 implementation, remediation, tests or validation. Participation in this S03 work disqualifies the reviewer. Prior P01/S02 review participation is permitted and must be disclosed.
 
 Review source candidate `adb09c7270a97dfff639b43bd12e2ad0f118ed9b` and the exact handoff revision containing this prompt and package on `codex/p02-intelligence`. Verify ancestry. The latest remote run `51173600477` targeted prior source `909e531565989741c508b12803f78d028bbcd455`; all jobs failed before steps started because of the account payment/spending restriction. No hosted CI has run against the local source candidate. Do not represent that run as a code-test failure or pass. Accepted main baseline is `b46273c3054ca89a228429cea5947929c2a25c8b`; accepted S02 baseline is `566dc63a1d36f39db7f66e79d7801ec4178be4b1`. The implementation-session final-code evidence records 156 backend tests against restricted PostgreSQL 17.12, 17 frontend tests, and 18 Rust tests passed with one opt-in native integration test ignored, plus a production build and production artifact exclusion checks. Independently reproduce relevant checks rather than treating these results as independent evidence.
@@ -15,3 +21,28 @@ Require meaningful positive and negative evidence. Independently run determinist
 Distinguish actual live Cloud validation from deferred S03 acceptance work. Determine whether the code is safe and ready for founder-approved live synthetic trials. Identify residual risks and any requirement-level blockers. Do not authorize S04, merge branches, or claim founder acceptance.
 
 Return an explicit GOV-001 verdict: APPROVE, REQUIRE CHANGES, REJECT or BLOCKED. For each finding give ID, severity, source location, reproducible failure mechanism, impact, minimum correction, evidence, and blocking status. Disclose provenance and review limitations. Separate the observed native send failure, hosted CI account restriction, and absent live-provider evidence. Do not mark findings VERIFIED CLOSED unless the governance conditions are met.
+
+## Targeted follow-up: live rental tool stream failure
+
+The implementation session has a local, uncommitted correction atop candidate `b0c79abefa6154111a111f0b6da1199ef0848239`. Do not treat the reported evidence below as independent approval. Before review, establish separation from this implementation and remediation session and obtain the exact candidate hash after publication. No new CI result exists yet.
+
+The native rental trial ended with safe reference `6b940ee1`. Historical durable backend logs are unavailable. A deterministic reproduction failed because the adapter emitted a function-call proposal before the provider usage event, while the stream validator rejects non-terminal events after a proposal. The correction buffers proposals until successful provider completion and emits usage before proposals. The integrated implementation test exercised the actual registered rental read against disposable PostgreSQL 17.12, preserved the call ID into provider continuation, observed the final response and unchanged state. The final full backend suite reported 158 passed. These are implementation-session tests using synthetic provider transport, not live-provider or native retest evidence.
+
+Challenge specifically:
+
+- Whether the internal ordering is correct for all supported Responses API event sequences and whether current official provider documentation supports the fixture sequence.
+- Whether failed, incomplete, malformed, cancelled, or duplicate events can release a proposal early or cause duplicate dispatch.
+- Whether tool registration aliases map to the intended rental tool and actual arguments are schema-validated before restricted PostgreSQL authorization and execution.
+- Whether tool results and continuation preserve trusted call identity without allowing model/provider data to establish authority.
+- Whether authorization, entitlement, tenant/RLS isolation, read-only restrictions, persisted-state integrity and safe terminal behavior remain intact.
+- Whether new diagnostics and stderr wiring are bounded and redacted and never include prompts, raw payloads, credentials, headers, call IDs, record contents, or database details; verify production exclusion.
+- Whether local tests use only deterministic MockTransport and do not consume billable requests.
+- The read-only persistent budget snapshot discrepancy: historical recorded state was 3 requests / 4,476 input-byte proxy units / 3,600 output tokens / `$0.019557` reserved / 1,004 input and 279 output provider-reported tokens. A later snapshot was 5 / 7,159 / 6,000 / `$0.03236925` / 1,605 and 314. Cause and timing are unknown. Do not read credential material or change/reset/refund the budget ledger.
+
+No live retest is authorized by the review handoff. A separate founder decision is required after the discrepancy is explained. S03 remains blocked and unaccepted. Distinguish historical native failure, deterministic reproduction, implementation-session regression evidence, independent verification, and any future live-provider evidence.
+
+### Additional test-isolation and accounting evidence
+
+The previous `tools/run_local_validation.py` copied the parent process environment into pytest. An API-key-named variable was present in the shell; its value was never read. The wrapper has been changed to strip `OPENAI_API_KEY`, `S03_CLOUD_EXECUTION_ENABLED`, `S03_OPENAI_MODEL`, and `S03_DETERMINISTIC_PROVIDER` from the pytest child. A focused unit test exercises this environment builder. The full backend suite now passes 159 tests through the sanitized runner against disposable PostgreSQL 17.12. Read-only persistent budget snapshots immediately before and after that run were identical at 5 / 7,159 / 6,000 / `$0.03236925` / 1,605 input / 314 output; the encrypted ledger timestamp was unchanged at `2026-12-23T16:03:08.6302841Z`.
+
+The two-request historical discrepancy is not attributed. The encrypted ledger retains aggregate totals only, and process-creation records for the timestamp could not be read. Do not claim the two requests were or were not provider calls. Do not reset the ledger or inspect the credential. If a founder reviews provider Usage records, capture only safe metadata for the UTC interval around `2026-12-23 16:03Z`. Verify the runner isolation fix and before/after ledger evidence, while keeping the unresolved historical attribution as a separate limitation. No live provider request is authorized for this review.

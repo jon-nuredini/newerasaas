@@ -1,5 +1,13 @@
 # P02-S03 Cloud Intelligence independent review package
 
+## Final technical disposition recorded - 2026-12-22
+
+The founder reports a separate GOV-001 **APPROVE** for activation preparation on candidate `b0c79abefa6154111a111f0b6da1199ef0848239`, covering source revision `adb09c7270a97dfff639b43bd12e2ad0f118ed9b`. Reviewer provenance supplied by the founder: GPT-6 Codex, session `01a29fdd-248a-7713-ac26-39696de8bf47`; the reviewer did not participate in S03 implementation. Exact-revision GitHub Actions run `51182843190` passed Windows native, Linux desktop and restricted PostgreSQL jobs. This is technical activation approval, not formal S03 acceptance.
+
+At the current local observation, the candidate and remote branch match, the worktree is clean, one Foundation window reports Backend connected, both S02/S04 Docker PostgreSQL containers are healthy, and the existing Windows PostgreSQL 17 service is running. The DPAPI helper status reported no credential configured and zero budget reservations. No key was inspected, provisioned or transmitted and no provider request was made.
+
+Preserved limitations: implementation-session native Stop evidence raced with completion, so native mid-stream cancellation still needs a controlled reproduction; deterministic simulations are not live AI evidence; English/Albanian reliability, live-provider groundedness/latency/cost and live native-provider execution remain unmeasured. The application budget is a local estimate, not a provider billing guarantee. No formal S03 acceptance is recorded.
+
 ## Review status
 
 This package is prepared for a separate GOV-001 review. The implementation session has not reviewed or approved its own R4 changes. Live API execution was not authorized and is not represented as completed evidence.
@@ -55,6 +63,30 @@ No paid or external provider request was run. Provider transport used HTTPX `Moc
 10. Review exact-revision CI and all accepted S01/S02 evidence reused without unnecessary repetition.
 11. Inspect DPAPI user scope and ACL enforcement, encrypted on-disk format, replacement/removal/corruption behavior, budget persistence and cross-process locking, pre-dispatch reservation semantics, output caps, usage accounting and production artifact exclusion. Confirm the helper never takes a key as a command-line argument or passes it through frontend/Tauri environments.
 12. Reproduce native deterministic turns with the S04 database stopped and started. Verify database-unavailable health, then exercise ordinary and delayed streams and confirm all expected assistant chunks and terminal outcome appear after database readiness. Inspect the source/test for safe diagnostics and verify cancellation still works. Confirm no conversation event, authorization, credential or transport controls were relaxed. All prior native observations were implementation-session evidence, not independent verification.
+
+## Targeted rental-tool failure remediation handoff - 2026-12-23
+
+Review the local remediation diff on `codex/p02-intelligence`, based on the previously reviewed candidate `b0c79abefa6154111a111f0b6da1199ef0848239`. The remediation is not committed or published yet, so no new exact source hash or CI result exists. The original native failure reference is `6b940ee1`; its historical backend trace was not durably retained. Preserve the original live failure as a failed trial.
+
+Implementation-session baseline reproduction failed with `event_after_proposal` when the OpenAI adapter emitted usage after a tool proposal. The corrected adapter buffers validated tool proposals until a successful provider completion, emits usage before proposals, then emits completion. Implementation-session deterministic evidence: the restricted PostgreSQL 17.12 rental-read round trip passed; the full backend suite passed 158 tests. All provider transport in these tests is `httpx.MockTransport`; it is not live provider evidence. Persistent budget state later differed from the historical snapshot by two reservations and reported-usage deltas. Timing and cause are unknown and no reset/refund was attempted. This unexplained change is a review focus and blocks another live request pending founder direction.
+
+Focused independent verification should:
+
+1. Verify the actual provider stream lifecycle against current official Responses API documentation, including fragmented argument events, call ID retention, completed function-call items, response completion, usage ordering, malformed/incomplete status, and failure/cancellation before completion.
+2. Confirm an incomplete, failed, cancelled, or malformed provider response cannot dispatch a buffered tool proposal.
+3. Reproduce the original stream-validator failure against the baseline if feasible, then verify that the corrected integration reaches the authorized rental read and continuation using actual restricted PostgreSQL 17.12.
+4. Inspect actual authorization and entitlement checks, tenant isolation, read-only database enforcement, continuation construction, and persisted state before and after the deterministic test.
+5. Inspect all added diagnostics and the development stderr handler for bounded fields, redaction, prompt/payload/credential exclusion, and production artifact separation.
+6. Confirm no provider network request was sent by the deterministic tests and independently investigate the observed budget snapshot discrepancy without reading credential material or changing the ledger.
+7. Inspect the complete source and documentation diff and run exact-revision CI after a reviewable candidate is published.
+
+Do not treat this implementation-session evidence as independent verification. Do not authorize or perform a live retest, reset budget reservations, accept S03, or begin S04 without the separately required founder authorization and review outcome.
+
+## Budget attribution and test isolation update - 2026-12-23
+
+The S03 test runner previously inherited its parent environment, including an API-key-named variable that was present in the shell. The key value was not read. Cloud enablement and model variables were absent. The runner now removes the provider key, Cloud enablement, model, and deterministic-provider variables from the pytest child. `test_s03_supervisor_environment.py` verifies the removal and continued restricted PostgreSQL DSN injection. The new isolated full backend run passed 159 tests against disposable PostgreSQL 17.12. Immediately before and after, the persistent DPAPI ledger was identical: 5 requests, 7,159 input-byte proxy units, 6,000 reserved output tokens, `$0.03236925`, and 1,605/314 provider-reported input/output tokens. Its atomic-replacement timestamp remained `2026-12-23T16:03:08.6302841Z`. This verifies the latest test run did not change the ledger.
+
+Historical attribution remains unresolved. The encrypted file has aggregate counters only, no per-request records, and process-creation logs around its write were unavailable. The current desktop/HMR/PostgreSQL processes started later. The owner must inspect provider Usage records around `2026-12-23 16:03Z` if they want external-call corroboration. No credential was read, no external provider request was sent, and the ledger was not reset or modified. Review prospective isolation separately from attribution of the older counters. Do not resume live Cloud requests until the discrepancy has an evidence-based disposition.
 
 ## Required reviewer output
 
