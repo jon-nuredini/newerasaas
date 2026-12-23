@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from typing import Callable, TypeVar
 from uuid import UUID
@@ -15,6 +16,7 @@ from s02.authorization import AuthorizationContext, resolve_context
 from s02.database import request_transaction
 from intelligence.contracts import ToolDefinition
 from intelligence.contracts import DataRoutingPolicy
+from intelligence.observability import emit_execution_event
 
 
 ArgumentsT = TypeVar("ArgumentsT", bound=BaseModel)
@@ -178,9 +180,12 @@ def authorize_and_run_tool(
     context: TrustedExecutionContext,
     tool: ToolSpec,
     arguments: ToolArguments,
+    *,
+    run_id: UUID,
 ) -> ToolResult:
     """Recheck current P01 authorization in the same transaction as the read."""
-
+    started_at = time.monotonic()
+    stage = "authorization"
     try:
         with request_transaction(context.engine, read_only=True) as connection:
             # Bound authorization reads as well as the tool handler itself.
@@ -198,11 +203,51 @@ def authorize_and_run_tool(
             )
             if not isinstance(authority, AuthorizationContext):
                 raise ToolAccessError("operation_not_available")
+            emit_execution_event(
+                run_id=run_id,
+                correlation_id=context.correlation_id,
+                event="tool_authorization",
+                tool_id=tool.definition.tool_id,
+                outcome="allowed",
+            )
+            stage = "tool_execution"
+            emit_execution_event(
+                run_id=run_id,
+                correlation_id=context.correlation_id,
+                event="tool_execution_started",
+                tool_id=tool.definition.tool_id,
+            )
             result = tool.handler(connection, authority, arguments)
-            return tool.validate_result(result)
+            validated = tool.validate_result(result)
+            emit_execution_event(
+                run_id=run_id,
+                correlation_id=context.correlation_id,
+                event="tool_execution_completed",
+                tool_id=tool.definition.tool_id,
+                outcome="completed",
+                duration_ms=max(0, int((time.monotonic() - started_at) * 1000)),
+            )
+            return validated
     except ToolAccessError:
+        emit_execution_event(
+            run_id=run_id,
+            correlation_id=context.correlation_id,
+            event="tool_authorization",
+            tool_id=tool.definition.tool_id,
+            outcome="denied",
+            duration_ms=max(0, int((time.monotonic() - started_at) * 1000)),
+        )
         raise
     except Exception as error:
         # Exception type is safe, bounded diagnostic metadata; exception text is
         # intentionally retained only as a private Python cause, never emitted.
+        emit_execution_event(
+            run_id=run_id,
+            correlation_id=context.correlation_id,
+            event=("tool_execution_failed" if stage == "tool_execution" else "tool_authorization_failed"),
+            tool_id=tool.definition.tool_id,
+            outcome="failed",
+            error_code=type(error).__name__,
+            duration_ms=max(0, int((time.monotonic() - started_at) * 1000)),
+        )
         raise ToolExecutionError(type(error).__name__) from error

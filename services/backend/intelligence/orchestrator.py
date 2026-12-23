@@ -335,6 +335,7 @@ class ConversationOrchestrator:
                 ]
                 output: list[str] = []
                 output_characters = 0
+                first_content_observed = False
                 total_tool_calls = 0
                 seen_fingerprints: dict[str, int] = {}
 
@@ -381,6 +382,19 @@ class ConversationOrchestrator:
                             unfinished_work=self._unfinished_adapter_work,
                         ):
                             if isinstance(provider_event, TextDeltaEvent):
+                                if not first_content_observed:
+                                    first_content_observed = True
+                                    emit_execution_event(
+                                        run_id=run_id,
+                                        correlation_id=context.correlation_id,
+                                        event="first_content",
+                                        provider_id=descriptor.provider_id,
+                                        model_id=descriptor.model_id,
+                                        iteration=iteration + 1,
+                                        duration_ms=max(
+                                            0, int((time.monotonic() - started_at) * 1000)
+                                        ),
+                                    )
                                 output_characters += len(provider_event.text)
                                 if output_characters > self._limits.output_characters:
                                     yield terminal(ExecutionStatus.FAILED, "output_limit")
@@ -498,6 +512,14 @@ class ConversationOrchestrator:
                     except ToolInputError:
                         yield terminal(ExecutionStatus.FAILED, "tool_arguments_invalid")
                         return
+                    emit_execution_event(
+                        run_id=run_id,
+                        correlation_id=context.correlation_id,
+                        event="tool_arguments_validated",
+                        tool_id=tool.definition.tool_id,
+                        outcome="valid",
+                        iteration=iteration + 1,
+                    )
                     fingerprint_material = json.dumps(
                         {
                             "tool_id": proposal.tool_id,
@@ -528,19 +550,25 @@ class ConversationOrchestrator:
                         if remaining <= 0:
                             yield terminal(ExecutionStatus.TIMED_OUT, "execution_timeout")
                             return
+                        emit_execution_event(
+                            run_id=run_id,
+                            correlation_id=context.correlation_id,
+                            event="tool_dispatch_started",
+                            tool_id=tool.definition.tool_id,
+                            iteration=iteration + 1,
+                        )
                         result = await _run_tool_with_deadline(
-                            asyncio.to_thread(authorize_and_run_tool, context, tool, arguments),
+                            asyncio.to_thread(
+                                authorize_and_run_tool,
+                                context,
+                                tool,
+                                arguments,
+                                run_id=run_id,
+                            ),
                             cancellation,
                             timeout=min(tool.limits.timeout_ms / 1000, remaining),
                         )
                     except ToolAccessError:
-                        emit_execution_event(
-                            run_id=run_id,
-                            correlation_id=context.correlation_id,
-                            event="tool_authorization",
-                            tool_id=tool.definition.tool_id,
-                            outcome="denied",
-                        )
                         yield terminal(ExecutionStatus.DENIED, "operation_not_allowed")
                         return
                     except StreamCancelled:
@@ -553,26 +581,12 @@ class ConversationOrchestrator:
                         yield terminal(ExecutionStatus.FAILED, "tool_execution_failed")
                         return
                     except ToolExecutionError as error:
-                        emit_execution_event(
-                            run_id=run_id,
-                            correlation_id=context.correlation_id,
-                            event="tool_execution_failed",
-                            tool_id=tool.definition.tool_id,
-                            error_code=str(error),
-                        )
                         yield terminal(ExecutionStatus.FAILED, "tool_execution_failed")
                         return
                     if cancellation.is_cancelled:
                         yield terminal(ExecutionStatus.CANCELLED, "cancelled")
                         return
                     total_tool_calls += 1
-                    emit_execution_event(
-                        run_id=run_id,
-                        correlation_id=context.correlation_id,
-                        event="tool_authorization",
-                        tool_id=tool.definition.tool_id,
-                        outcome="allowed",
-                    )
                     result_json = json.dumps(
                         result.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
                     )
@@ -606,6 +620,14 @@ class ConversationOrchestrator:
                         correlation_id=context.correlation_id,
                         event="tool_result_verified",
                         tool_id=tool.definition.tool_id,
+                        outcome="verified",
+                    )
+                    emit_execution_event(
+                        run_id=run_id,
+                        correlation_id=context.correlation_id,
+                        event="provider_continuation_prepared",
+                        tool_id=tool.definition.tool_id,
+                        iteration=iteration + 2,
                     )
 
                 yield terminal(ExecutionStatus.FAILED, "iteration_limit")

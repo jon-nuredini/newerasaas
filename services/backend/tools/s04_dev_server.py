@@ -1,6 +1,7 @@
 """Serve the opt-in S04 synthetic API over loopback HTTPS only."""
 import asyncio
 import json
+import logging
 import os
 import ssl
 import sys
@@ -9,6 +10,20 @@ from pathlib import Path
 
 from s02.database import create_application_engine
 from s04.dev_app import create_s04_demo_app
+from s04.observability import RedactingFilter
+
+
+def configure_execution_diagnostics():
+    """Send only redacted structured execution metadata to the dev terminal."""
+    logger = logging.getLogger("foundation.diagnostic")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    if not any(getattr(handler, "_foundation_s04_diagnostic", False) for handler in logger.handlers):
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setLevel(logging.INFO)
+        handler.addFilter(RedactingFilter())
+        handler._foundation_s04_diagnostic = True
+        logger.addHandler(handler)
 
 
 def read_startup_message():
@@ -41,6 +56,7 @@ async def serve(config):
         signing_key = bytes.fromhex(config.pop("signing_key_hex"))
         bootstrap_secret = config.pop("bootstrap_secret")
         database_dsn = config.pop("database_dsn")
+        configure_execution_diagnostics()
         engine = create_application_engine(database_dsn, pool_size=5, max_overflow=0)
         app = create_s04_demo_app(engine, signing_key, bootstrap_secret)
         import uvicorn

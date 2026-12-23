@@ -1,8 +1,13 @@
 """Development-only conversation route checks without provider network access."""
 
 from collections.abc import AsyncIterator
+from io import StringIO
+import json
+import logging
+import sys
 from uuid import uuid4
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -21,6 +26,12 @@ from intelligence.contracts import (
 )
 from s04.demo_data import DEMO_ACTOR, ORGANIZATION_A, RECORD_A
 from s04.dev_app import create_s04_demo_app
+from s04.dev_cloud_security import CloudRequestBudget
+from intelligence.openai_responses import OpenAIResponsesAdapter
+from intelligence.observability import emit_execution_event
+from tools.s04_dev_server import configure_execution_diagnostics
+
+
 SIGNING_KEY = b"s04-dev-test-signing-key-32-bytes-minimum"
 BOOTSTRAP_SECRET = "seeded-s04-bootstrap-secret-that-must-not-be-logged"
 
@@ -181,6 +192,193 @@ def test_s03_read_proposal_uses_restricted_authorized_tool_and_preserves_state(d
             "SELECT id, organization_id, value FROM s02.synthetic_records ORDER BY id"
         ).fetchall()
     assert after == before
+
+
+def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitized_trace(
+    database, engine, caplog
+):
+    seed_demo_tenants(database)
+    payloads = []
+
+    def sse(*items):
+        return "".join("data: " + json.dumps(item) + "\n\n" for item in items)
+
+    async def provider_transport(request):
+        payload = json.loads(request.content)
+        payloads.append(payload)
+        if len(payloads) == 1:
+            body = sse(
+                {
+                    "type": "response.output_item.added",
+                    "item": {
+                        "id": "fc_item_synthetic_1",
+                        "type": "function_call",
+                        "call_id": "call_synthetic_read_1",
+                        "name": "tool_1",
+                        "arguments": "",
+                    },
+                },
+                {
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": "fc_item_synthetic_1",
+                    "delta": '{"li',
+                },
+                {
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": "fc_item_synthetic_1",
+                    "delta": 'mit":1}',
+                },
+                {
+                    "type": "response.function_call_arguments.done",
+                    "item_id": "fc_item_synthetic_1",
+                    "arguments": '{"limit":1}',
+                },
+                {
+                    "type": "response.output_item.done",
+                    "item": {
+                        "id": "fc_item_synthetic_1",
+                        "type": "function_call",
+                        "call_id": "call_synthetic_read_1",
+                        "name": "tool_1",
+                        "arguments": '{"limit":1}',
+                    },
+                },
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "status": "completed",
+                        "usage": {"input_tokens": 31, "output_tokens": 5},
+                    },
+                },
+            )
+        else:
+            body = sse(
+                {"type": "response.output_text.delta", "delta": "One matching synthetic rental record."},
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "status": "completed",
+                        "usage": {"input_tokens": 48, "output_tokens": 8},
+                    },
+                },
+            )
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(provider_transport))
+    budget = CloudRequestBudget()
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-test-credential",
+        model_id="gpt-synthetic-test",
+        client=client,
+        budget=budget,
+    )
+    app = create_s04_demo_app(
+        engine,
+        SIGNING_KEY,
+        BOOTSTRAP_SECRET,
+        cloud_adapter_override=adapter,
+    )
+    caplog.set_level(logging.INFO, logger="foundation.diagnostic")
+
+    with database.connect_admin() as connection:
+        before = connection.execute(
+            "SELECT id, organization_id, value FROM s02.synthetic_records ORDER BY id"
+        ).fetchall()
+    with TestClient(app) as client_app:
+        response = client_app.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"version": "1", "user_message": "Summarize the authorized synthetic rental record."},
+            headers=_session_headers(client_app),
+        )
+    with database.connect_admin() as connection:
+        after = connection.execute(
+            "SELECT id, organization_id, value FROM s02.synthetic_records ORDER BY id"
+        ).fetchall()
+
+    assert response.status_code == 200
+    stream_events = [
+        json.loads(line[6:])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert any(item["kind"] == "tool_result_verified" for item in stream_events)
+    assert any(item.get("text") == "One matching synthetic rental record." for item in stream_events)
+    assert stream_events[-1]["status"] == "completed"
+    assert len(payloads) == 2
+    assert payloads[0]["store"] is False
+    assert payloads[0]["tools"][0]["name"] == "tool_0"
+    assert payloads[1]["input"][2] == {
+        "type": "function_call",
+        "call_id": "call_synthetic_read_1",
+        "name": "tool_1",
+        "arguments": '{"limit":1}',
+    }
+    tool_result = json.loads(payloads[1]["input"][3]["output"])
+    assert tool_result["records"][0]["value"] == "rental: synthetic vehicle inspection"
+    assert budget.snapshot()["requests_reserved"] == 2
+    assert budget.snapshot()["provider_input_tokens_reported"] == 79
+    assert budget.snapshot()["provider_output_tokens_reported"] == 13
+    assert after == before
+
+    diagnostics = [json.loads(record.getMessage()) for record in caplog.records
+                   if record.name == "foundation.diagnostic"]
+    observed = [item["event"] for item in diagnostics]
+    for required_event in (
+        "provider_budget_reservation",
+        "provider_request_started",
+        "provider_event_received",
+        "tool_proposed",
+        "tool_arguments_validated",
+        "tool_dispatch_started",
+        "tool_authorization",
+        "tool_execution_started",
+        "tool_execution_completed",
+        "tool_result_verified",
+        "provider_continuation_prepared",
+        "first_content",
+        "execution_terminal",
+    ):
+        assert required_event in observed
+    assert observed.index("provider_event_received") < observed.index("tool_proposed")
+    assert observed.index("tool_authorization") < observed.index("tool_execution_started")
+    assert observed.index("tool_result_verified") < observed.index("provider_continuation_prepared")
+    assert observed.index("provider_continuation_prepared") < observed.index("first_content")
+    assert "fc_item_synthetic_1" not in caplog.text
+    assert "call_synthetic_read_1" not in caplog.text
+    assert "synthetic vehicle inspection" not in caplog.text
+    assert "Summarize the authorized synthetic rental record." not in caplog.text
+    assert "synthetic-test-credential" not in caplog.text
+
+
+def test_development_execution_diagnostics_reach_stderr_without_sensitive_values(monkeypatch):
+    logger = logging.getLogger("foundation.diagnostic")
+    original_handlers = logger.handlers[:]
+    original_level = logger.level
+    original_propagate = logger.propagate
+    output = StringIO()
+    try:
+        logger.handlers = []
+        monkeypatch.setattr(sys, "stderr", output)
+        configure_execution_diagnostics()
+        emit_execution_event(
+            run_id=uuid4(),
+            correlation_id=uuid4(),
+            event="provider_request_started",
+            provider_id="openai",
+            model_id="gpt-synthetic-test",
+        )
+        text = output.getvalue()
+        assert '"event":"provider_request_started"' in text
+        assert "Authorization" not in text
+        assert "Bearer " not in text
+        assert "synthetic-test-credential" not in text
+    finally:
+        for handler in logger.handlers:
+            if handler not in original_handlers:
+                handler.close()
+        logger.handlers = original_handlers
+        logger.setLevel(original_level)
+        logger.propagate = original_propagate
 
 
 def test_s03_cloud_route_is_unavailable_without_explicit_development_configuration(database, engine):

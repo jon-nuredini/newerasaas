@@ -34,10 +34,24 @@ from intelligence.contracts import (
     UsageEvent,
     UsageMetadata,
 )
+from intelligence.observability import emit_execution_event
 
 API_URL = "https://api.openai.com/v1/responses"
 MAX_SSE_EVENT_BYTES = 64 * 1024
 MAX_ARGUMENT_BYTES = 8 * 1024
+_PROVIDER_EVENT_CATEGORIES = {
+    "response.created": "response_created",
+    "response.in_progress": "response_in_progress",
+    "response.output_item.added": "output_item_added",
+    "response.output_item.done": "output_item_done",
+    "response.output_text.delta": "output_text_delta",
+    "response.function_call_arguments.delta": "function_arguments_delta",
+    "response.function_call_arguments.done": "function_arguments_done",
+    "response.completed": "response_completed",
+    "response.failed": "response_failed",
+    "response.incomplete": "response_incomplete",
+    "error": "error",
+}
 
 
 class OpenAIResponsesAdapter:
@@ -114,6 +128,15 @@ class OpenAIResponsesAdapter:
 
         def failed(code: ProviderErrorCode, retryable: bool, provider_code: str | None = None):
             nonlocal sequence
+            emit_execution_event(
+                run_id=request.run_id,
+                correlation_id=request.correlation_id,
+                event="provider_request_failed",
+                outcome="failed",
+                error_code=code.value,
+                provider_id="openai",
+                model_id=self._descriptor.model_id,
+            )
             event = FailedEvent(
                 run_id=request.run_id,
                 sequence=sequence,
@@ -156,13 +179,47 @@ class OpenAIResponsesAdapter:
 
             try:
                 await self._budget.reserve(payload, payload["max_output_tokens"])
+                emit_execution_event(
+                    run_id=request.run_id,
+                    correlation_id=request.correlation_id,
+                    event="provider_budget_reservation",
+                    outcome="reserved",
+                    provider_id="openai",
+                    model_id=self._descriptor.model_id,
+                    reserved_output_tokens=payload["max_output_tokens"],
+                )
             except CloudBudgetExceeded:
+                emit_execution_event(
+                    run_id=request.run_id,
+                    correlation_id=request.correlation_id,
+                    event="provider_budget_reservation",
+                    outcome="rejected",
+                    error_code="local_budget_exhausted",
+                    provider_id="openai",
+                    model_id=self._descriptor.model_id,
+                )
                 yield failed(ProviderErrorCode.RATE_LIMITED, False, "local_budget_exhausted")
                 return
             except Exception:
+                emit_execution_event(
+                    run_id=request.run_id,
+                    correlation_id=request.correlation_id,
+                    event="provider_budget_reservation",
+                    outcome="unavailable",
+                    error_code="local_budget_unavailable",
+                    provider_id="openai",
+                    model_id=self._descriptor.model_id,
+                )
                 yield failed(ProviderErrorCode.UNAVAILABLE, False, "local_budget_unavailable")
                 return
 
+            emit_execution_event(
+                run_id=request.run_id,
+                correlation_id=request.correlation_id,
+                event="provider_request_started",
+                provider_id="openai",
+                model_id=self._descriptor.model_id,
+            )
             async with self._client.stream(
                 "POST",
                 API_URL,
@@ -198,6 +255,18 @@ class OpenAIResponsesAdapter:
                         yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
                         return
                     kind = event.get("type") if isinstance(event, dict) else None
+                    emit_execution_event(
+                        run_id=request.run_id,
+                        correlation_id=request.correlation_id,
+                        event="provider_event_received",
+                        provider_id="openai",
+                        model_id=self._descriptor.model_id,
+                        provider_event_category=(
+                            _PROVIDER_EVENT_CATEGORIES.get(kind, "other")
+                            if isinstance(kind, str)
+                            else "other"
+                        ),
+                    )
                     if kind == "response.output_text.delta":
                         delta = event.get("delta")
                         if not isinstance(delta, str) or len(delta) > 4000:
@@ -223,9 +292,6 @@ class OpenAIResponsesAdapter:
                             proposals.append(proposal)
                             if isinstance(item_id, str):
                                 completed_tool_items.add(item_id)
-                            yield ToolProposalEvent(run_id=request.run_id, sequence=sequence,
-                                                    proposal=proposal)
-                            sequence += 1
                     elif kind == "response.output_item.added":
                         item = event.get("item")
                         if isinstance(item, dict) and item.get("type") == "function_call":
@@ -253,12 +319,6 @@ class OpenAIResponsesAdapter:
                             return
                         proposals.append(proposal)
                         completed_tool_items.add(item_id)
-                        yield ToolProposalEvent(
-                            run_id=request.run_id,
-                            sequence=sequence,
-                            proposal=proposal,
-                        )
-                        sequence += 1
                     elif kind == "response.completed":
                         response_data = event.get("response")
                         if not isinstance(response_data, dict) or response_data.get("status") != "completed":
@@ -283,6 +343,13 @@ class OpenAIResponsesAdapter:
                                              "local_budget_unavailable")
                                 return
                             yield UsageEvent(run_id=request.run_id, sequence=sequence, usage=usage)
+                            sequence += 1
+                        for proposal in proposals:
+                            yield ToolProposalEvent(
+                                run_id=request.run_id,
+                                sequence=sequence,
+                                proposal=proposal,
+                            )
                             sequence += 1
                         yield CompletedEvent(
                             run_id=request.run_id,

@@ -1,6 +1,27 @@
 """Cloud credential boundary tests for the Windows S04 development supervisor."""
 
 from tools.s04_dev_supervisor import backend_process_environment, tauri_process_environment
+from tools.run_local_validation import validation_environment
+
+
+def test_backend_validation_runner_strips_provider_credentials_and_routing():
+    child = validation_environment(
+        {
+            "OPENAI_API_KEY": "synthetic-key-not-for-use",
+            "S03_CLOUD_EXECUTION_ENABLED": "1",
+            "S03_OPENAI_MODEL": "synthetic-model",
+            "S03_DETERMINISTIC_PROVIDER": "1",
+            "PATH": "synthetic-path",
+        },
+        "synthetic-restricted-postgres-dsn",
+    )
+
+    assert "OPENAI_API_KEY" not in child
+    assert "S03_CLOUD_EXECUTION_ENABLED" not in child
+    assert "S03_OPENAI_MODEL" not in child
+    assert "S03_DETERMINISTIC_PROVIDER" not in child
+    assert child["S02_TEST_ADMIN_DSN"] == "synthetic-restricted-postgres-dsn"
+    assert child["S02_REQUIRE_POSTGRES"] == "1"
 
 
 def test_cloud_key_is_removed_from_child_environments_and_enablement_is_backend_only():
