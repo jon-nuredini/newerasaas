@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from uuid import uuid4
 
 import pytest
 
@@ -51,8 +52,12 @@ def test_corrupted_dpapi_credential_fails_closed_without_echoing_data(tmp_path):
 def test_dpapi_budget_survives_backend_reconstruction_and_is_private(tmp_path):
     store = DevelopmentCloudSecrets(tmp_path / "synthetic-s03")
     first = CloudRequestBudget(store)
-    asyncio.run(first.reserve({"input": [{"role": "user", "content": "first context"}]}, 1200))
-    asyncio.run(first.record_provider_usage(23, 17))
+    reservation_id = asyncio.run(first.reserve(
+        {"input": [{"role": "user", "content": "first context"}]}, 1200,
+        run_id=uuid4(), correlation_id=uuid4(), provider_id="openai", model_id="gpt-test",
+    ))
+    asyncio.run(first.mark_dispatch_initiated(reservation_id))
+    asyncio.run(first.finish_reservation(reservation_id, "completed", 23, 17))
 
     reconstructed = CloudRequestBudget(DevelopmentCloudSecrets(tmp_path / "synthetic-s03"))
     snapshot = reconstructed.snapshot()
@@ -88,7 +93,10 @@ def test_budget_rejects_oversized_input_and_output_without_reserving(tmp_path):
 def test_reset_budget_is_explicit_and_does_not_remove_credential(tmp_path):
     store = DevelopmentCloudSecrets(tmp_path / "synthetic-s03")
     store.store_credential("synthetic-cloud-credential-only")
-    store.reserve({"input": "one"}, 1200)
+    store.reserve(
+        {"input": "one"}, 1200, run_id=uuid4(), correlation_id=uuid4(),
+        provider_id="openai", model_id="gpt-test",
+    )
     store.reset_budget()
     assert store.budget_snapshot()["requests_reserved"] == 0
     assert store.load_credential() == "synthetic-cloud-credential-only"

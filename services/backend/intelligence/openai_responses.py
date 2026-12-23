@@ -147,8 +147,11 @@ class OpenAIResponsesAdapter:
 
         yield started()
         proposals: list[ToolCallProposal] = []
-        pending_tool_items: dict[str, dict] = {}
-        completed_tool_items: set[str] = set()
+        pending_tool_items: dict[str, dict[str, object]] = {}
+        reservation_id: str | None = None
+        dispatch_initiated = False
+        reservation_finalized = False
+        terminal_outcome = "uncertain"
         try:
             tool_names: dict[str, tuple[str, str]] = {}
             for index, tool in enumerate(request.tools):
@@ -178,7 +181,14 @@ class OpenAIResponsesAdapter:
                 payload["tool_choice"] = "auto"
 
             try:
-                await self._budget.reserve(payload, payload["max_output_tokens"])
+                reservation_id = await self._budget.reserve(
+                    payload,
+                    payload["max_output_tokens"],
+                    run_id=request.run_id,
+                    correlation_id=request.correlation_id,
+                    provider_id="openai",
+                    model_id=self._descriptor.model_id,
+                )
                 emit_execution_event(
                     run_id=request.run_id,
                     correlation_id=request.correlation_id,
@@ -213,6 +223,15 @@ class OpenAIResponsesAdapter:
                 yield failed(ProviderErrorCode.UNAVAILABLE, False, "local_budget_unavailable")
                 return
 
+            if cancellation.is_cancelled:
+                terminal_outcome = "not_dispatched"
+                await self._budget.finish_reservation(reservation_id, terminal_outcome)
+                reservation_finalized = True
+                yield CancelledEvent(run_id=request.run_id, sequence=sequence)
+                return
+
+            await self._budget.mark_dispatch_initiated(reservation_id)
+            dispatch_initiated = True
             emit_execution_event(
                 run_id=request.run_id,
                 correlation_id=request.correlation_id,
@@ -234,6 +253,7 @@ class OpenAIResponsesAdapter:
                 ),
             ) as response:
                 if response.status_code < 200 or response.status_code >= 300:
+                    terminal_outcome = "provider_failed"
                     status = response.status_code
                     if status == 429:
                         yield failed(ProviderErrorCode.RATE_LIMITED, True, "http_429")
@@ -247,6 +267,7 @@ class OpenAIResponsesAdapter:
 
                 async for raw_event in _sse_data(response):
                     if cancellation.is_cancelled:
+                        terminal_outcome = "cancelled_uncertain"
                         yield CancelledEvent(run_id=request.run_id, sequence=sequence)
                         return
                     try:
@@ -283,28 +304,74 @@ class OpenAIResponsesAdapter:
                         item = event.get("item")
                         if isinstance(item, dict) and item.get("type") == "function_call":
                             item_id = item.get("id")
-                            if isinstance(item_id, str) and item_id in completed_tool_items:
-                                continue
-                            proposal = _proposal(item, tool_names)
+                            if not isinstance(item_id, str) or not _valid_text(item_id, 256):
+                                yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            if "status" in item and item["status"] != "completed":
+                                yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            state = pending_tool_items.get(item_id)
+                            if state is None:
+                                state = _new_function_item_state()
+                                pending_tool_items[item_id] = state
+                            identity_item = {key: item[key] for key in ("call_id", "name") if key in item}
+                            if state["output_item_done"] or not _merge_function_item_metadata(state, identity_item):
+                                yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            arguments = item.get("arguments")
+                            if not isinstance(arguments, str):
+                                yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            if not _function_arguments_match(state, arguments):
+                                yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            state["output_item_done"] = True
+                            proposal_item = {
+                                "id": item_id,
+                                "call_id": state["call_id"],
+                                "name": state["name"],
+                                "arguments": arguments,
+                            }
+                            proposal = _proposal(proposal_item, tool_names)
                             if proposal is None or proposals:
                                 yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
                                 return
                             proposals.append(proposal)
-                            if isinstance(item_id, str):
-                                completed_tool_items.add(item_id)
                     elif kind == "response.output_item.added":
                         item = event.get("item")
                         if isinstance(item, dict) and item.get("type") == "function_call":
                             item_id = item.get("id")
-                            if not isinstance(item_id, str) or not 1 <= len(item_id) <= 256:
+                            if not isinstance(item_id, str) or not _valid_text(item_id, 256):
                                 yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
                                 return
-                            pending_tool_items[item_id] = item
+                            if item_id in pending_tool_items:
+                                yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            state = _new_function_item_state()
+                            if not _merge_function_item_metadata(state, item):
+                                yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                                return
+                            pending_tool_items[item_id] = state
                         elif isinstance(item, dict) and item.get("type") not in {
                             "message", "reasoning"
                         }:
                             yield failed(ProviderErrorCode.UNSUPPORTED_CAPABILITY, False)
                             return
+                    elif kind == "response.function_call_arguments.delta":
+                        item_id = event.get("item_id")
+                        delta = event.get("delta")
+                        item = pending_tool_items.get(item_id) if isinstance(item_id, str) else None
+                        if not isinstance(item, dict) or not isinstance(delta, str):
+                            yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                            return
+                        if item["arguments_done"] is not None or item["output_item_done"]:
+                            yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                            return
+                        new_arguments = item["argument_deltas"] + delta
+                        if len(new_arguments.encode("utf-8", errors="replace")) > MAX_ARGUMENT_BYTES:
+                            yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                            return
+                        item["argument_deltas"] = new_arguments
                     elif kind == "response.function_call_arguments.done":
                         item_id = event.get("item_id")
                         arguments = event.get("arguments")
@@ -312,16 +379,19 @@ class OpenAIResponsesAdapter:
                         if not isinstance(item, dict) or not isinstance(arguments, str):
                             yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
                             return
-                        proposal_item = {**item, "arguments": arguments}
-                        proposal = _proposal(proposal_item, tool_names)
-                        if proposal is None or proposals:
+                        if item["arguments_done"] is not None or item["output_item_done"]:
                             yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
                             return
-                        proposals.append(proposal)
-                        completed_tool_items.add(item_id)
+                        if not _function_arguments_match(item, arguments):
+                            yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                            return
+                        item["arguments_done"] = arguments
                     elif kind == "response.completed":
                         response_data = event.get("response")
                         if not isinstance(response_data, dict) or response_data.get("status") != "completed":
+                            yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+                            return
+                        if any(not item["output_item_done"] for item in pending_tool_items.values()):
                             yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
                             return
                         usage_data = response_data.get("usage")
@@ -335,15 +405,27 @@ class OpenAIResponsesAdapter:
                                 yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
                                 return
                             try:
-                                await self._budget.record_provider_usage(
-                                    usage.input_tokens, usage.output_tokens
+                                await self._budget.finish_reservation(
+                                    reservation_id,
+                                    "completed",
+                                    usage.input_tokens,
+                                    usage.output_tokens,
                                 )
+                                reservation_finalized = True
                             except Exception:
                                 yield failed(ProviderErrorCode.UNAVAILABLE, False,
                                              "local_budget_unavailable")
                                 return
                             yield UsageEvent(run_id=request.run_id, sequence=sequence, usage=usage)
                             sequence += 1
+                        else:
+                            try:
+                                await self._budget.finish_reservation(reservation_id, "completed")
+                                reservation_finalized = True
+                            except Exception:
+                                yield failed(ProviderErrorCode.UNAVAILABLE, False,
+                                             "local_budget_unavailable")
+                                return
                         for proposal in proposals:
                             yield ToolProposalEvent(
                                 run_id=request.run_id,
@@ -367,6 +449,15 @@ class OpenAIResponsesAdapter:
             yield failed(ProviderErrorCode.UNAVAILABLE, True)
         except ValueError:
             yield failed(ProviderErrorCode.INVALID_RESPONSE, False)
+        finally:
+            if reservation_id is not None and not reservation_finalized:
+                if not dispatch_initiated:
+                    terminal_outcome = "not_dispatched"
+                try:
+                    await self._budget.finish_reservation(reservation_id, terminal_outcome)
+                except Exception:
+                    # Accounting persistence is authoritative; no logging or retry here.
+                    pass
 
 
 def _messages_to_input(
@@ -419,6 +510,59 @@ def _proposal(item: dict, tool_names: dict[str, tuple[str, str]]) -> ToolCallPro
         )
     except (json.JSONDecodeError, UnicodeEncodeError, ValueError):
         return None
+
+
+def _valid_text(value: object, maximum: int) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= maximum and not any(ord(char) < 32 for char in value)
+
+
+def _new_function_item_state() -> dict[str, object]:
+    return {
+        "call_id": None,
+        "name": None,
+        "initial_arguments": None,
+        "argument_deltas": "",
+        "arguments_done": None,
+        "output_item_done": False,
+    }
+
+
+def _merge_function_item_metadata(state: dict[str, object], item: dict) -> bool:
+    """Accept sparse repeated metadata only when it agrees with established identity."""
+    for field, maximum in (("call_id", 256), ("name", 128)):
+        if field not in item:
+            continue
+        value = item[field]
+        if not _valid_text(value, maximum):
+            return False
+        if state[field] is not None and state[field] != value:
+            return False
+        state[field] = value
+    if "arguments" in item:
+        arguments = item["arguments"]
+        if not isinstance(arguments, str) or len(arguments.encode("utf-8", errors="replace")) > MAX_ARGUMENT_BYTES:
+            return False
+        if arguments:
+            established = state["initial_arguments"]
+            if established is not None and established != arguments:
+                return False
+            state["initial_arguments"] = arguments
+    return True
+
+
+def _function_arguments_match(state: dict[str, object], finalized: str) -> bool:
+    if not isinstance(finalized, str) or len(finalized.encode("utf-8", errors="replace")) > MAX_ARGUMENT_BYTES:
+        return False
+    deltas = state["argument_deltas"]
+    initial = state["initial_arguments"]
+    if deltas:
+        expected = (initial or "") + deltas
+        if finalized != expected:
+            return False
+    elif initial is not None and finalized != initial:
+        return False
+    established = state["arguments_done"]
+    return established is None or established == finalized
 
 
 async def _sse_data(response: httpx.Response) -> AsyncIterator[str]:

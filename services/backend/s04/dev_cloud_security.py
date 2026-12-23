@@ -10,9 +10,11 @@ import os
 import subprocess
 import tempfile
 import threading
+from datetime import datetime, timezone
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 MAX_REQUESTS = 40
 MAX_INPUT_TOKEN_PROXY_BYTES = 300_000
@@ -32,6 +34,10 @@ class DevelopmentSecretError(RuntimeError):
 
 class CloudBudgetExceeded(RuntimeError):
     """Raised before dispatch when a local Cloud validation budget would be exceeded."""
+
+
+class CloudReservationError(RuntimeError):
+    """Raised when a request reservation has an invalid lifecycle transition."""
 
 
 class _DataBlob(ctypes.Structure):
@@ -246,15 +252,30 @@ class DevelopmentCloudSecrets:
 
     def budget_snapshot(self) -> dict[str, int]:
         with self._budget_file_lock():
-            return self._read_budget_state()
+            state = self._read_budget_state(migrate=True)
+            if _recover_interrupted_reservations(state):
+                self._write_budget_state(state)
+            return _aggregate_snapshot(state)
 
-    def reserve(self, payload: dict[str, Any], output_tokens: int) -> dict[str, int]:
+    def reserve(
+        self,
+        payload: dict[str, Any],
+        output_tokens: int,
+        *,
+        run_id: UUID,
+        correlation_id: UUID,
+        provider_id: str,
+        model_id: str,
+    ) -> str:
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         input_upper_bound = len(encoded)
         if not 1 <= output_tokens <= MAX_OUTPUT_TOKENS_PER_REQUEST:
             raise CloudBudgetExceeded("Cloud output reservation is outside the local limit")
+        if not _valid_bounded_identifier(provider_id, 64) or not _valid_bounded_identifier(model_id, 256):
+            raise CloudBudgetExceeded("Cloud provider configuration is invalid")
         with self._budget_file_lock():
-            state = self._read_budget_state()
+            state = self._read_budget_state(migrate=True)
+            _recover_interrupted_reservations(state)
             new_requests = state["requests_reserved"] + 1
             new_input = state["input_bytes_reserved"] + input_upper_bound
             new_output = state["output_tokens_reserved"] + output_tokens
@@ -273,19 +294,81 @@ class DevelopmentCloudSecrets:
                 "output_tokens_reserved": new_output,
                 "estimated_cost_nano_usd": estimate,
             })
+            reservation_id = str(uuid4())
+            state["reservations"].append({
+                "reservation_id": reservation_id,
+                "run_id": str(run_id),
+                "correlation_id": str(correlation_id),
+                "provider_id": provider_id,
+                "model_id": model_id,
+                "reserved_input_bytes": input_upper_bound,
+                "reserved_output_tokens": output_tokens,
+                "reserved_cost_nano_usd": input_upper_bound * INPUT_NANO_USD_PER_TOKEN
+                + output_tokens * OUTPUT_NANO_USD_PER_TOKEN,
+                "reservation_timestamp": _utc_now(),
+                "process_id": os.getpid(),
+                "dispatch_initiated_at": None,
+                "terminal_outcome": None,
+                "terminal_timestamp": None,
+                "provider_input_tokens": None,
+                "provider_output_tokens": None,
+            })
             self._write_budget_state(state)
-            return state.copy()
+            return reservation_id
 
-    def record_provider_usage(self, input_tokens: int | None, output_tokens: int | None) -> None:
+    def mark_dispatch_initiated(self, reservation_id: str) -> None:
         with self._budget_file_lock():
-            state = self._read_budget_state()
-            state["provider_input_tokens_reported"] += max(0, input_tokens or 0)
-            state["provider_output_tokens_reported"] += max(0, output_tokens or 0)
+            state = self._read_budget_state(migrate=True)
+            _recover_interrupted_reservations(state)
+            reservation = _find_reservation(state, reservation_id)
+            if reservation["terminal_outcome"] is not None or reservation["dispatch_initiated_at"] is not None:
+                raise CloudReservationError("Cloud request dispatch transition is invalid")
+            reservation["dispatch_initiated_at"] = _utc_now()
             self._write_budget_state(state)
+
+    def finish_reservation(
+        self,
+        reservation_id: str,
+        outcome: str,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> bool:
+        if outcome not in {"completed", "provider_failed", "cancelled_uncertain", "uncertain", "not_dispatched"}:
+            raise CloudReservationError("Cloud request terminal outcome is invalid")
+        for value in (input_tokens, output_tokens):
+            if value is not None and (type(value) is not int or value < 0):
+                raise CloudReservationError("Cloud usage metadata is invalid")
+        with self._budget_file_lock():
+            state = self._read_budget_state(migrate=True)
+            _recover_interrupted_reservations(state)
+            reservation = _find_reservation(state, reservation_id)
+            if reservation["terminal_outcome"] is not None:
+                same = (
+                    reservation["terminal_outcome"] == outcome
+                    and reservation["provider_input_tokens"] == input_tokens
+                    and reservation["provider_output_tokens"] == output_tokens
+                )
+                if same:
+                    return False
+                raise CloudReservationError("Cloud request was already finalized")
+            if outcome == "not_dispatched" and reservation["dispatch_initiated_at"] is not None:
+                raise CloudReservationError("Dispatched Cloud request cannot be marked not dispatched")
+            if outcome != "not_dispatched" and reservation["dispatch_initiated_at"] is None:
+                raise CloudReservationError("Cloud request was not marked for dispatch")
+            reservation["terminal_outcome"] = outcome
+            reservation["terminal_timestamp"] = _utc_now()
+            reservation["provider_input_tokens"] = input_tokens
+            reservation["provider_output_tokens"] = output_tokens
+            if input_tokens is not None:
+                state["provider_input_tokens_reported"] += input_tokens
+            if output_tokens is not None:
+                state["provider_output_tokens_reported"] += output_tokens
+            self._write_budget_state(state)
+            return True
 
     def reset_budget(self) -> None:
         with self._budget_file_lock():
-            self._write_budget_state(_empty_budget_state())
+            self._write_budget_state(_new_budget_state())
 
     def _check_existing(self, path: Path) -> None:
         _reject_reparse_point(path.parent)
@@ -325,27 +408,39 @@ class DevelopmentCloudSecrets:
                 else:
                     fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
-    def _read_budget_state(self) -> dict[str, int]:
+    def _read_budget_state(self, *, migrate: bool = False) -> dict[str, Any]:
         _reject_reparse_point(self.budget_path)
         if not self.budget_path.exists():
-            return _empty_budget_state()
+            return _new_budget_state()
         if not self._budget_acl_verified:
             self._verify_existing_file(self.budget_path)
             self._budget_acl_verified = True
         try:
-            if self.budget_path.stat().st_size > 16 * 1024:
+            if self.budget_path.stat().st_size > 128 * 1024:
                 raise ValueError("invalid budget data")
             state = json.loads(_dpapi_unprotect(self.budget_path.read_bytes()))
-            expected = set(_empty_budget_state())
-            if not isinstance(state, dict) or set(state) != expected:
+            if not isinstance(state, dict):
                 raise ValueError("invalid budget data")
-            if any(type(value) is not int or value < 0 for value in state.values()):
-                raise ValueError("invalid budget data")
+            if state.get("version") == 1:
+                if set(state) != set(_legacy_budget_state()) or any(
+                    type(value) is not int or value < 0 for value in state.values()
+                ):
+                    raise ValueError("invalid legacy budget data")
+                legacy = state.copy()
+                state = _new_budget_state()
+                for field in _AGGREGATE_FIELDS:
+                    state[field] = legacy[field]
+                state["legacy_unattributed"] = legacy
+                state["legacy_migrated_at"] = _utc_now()
+                if not migrate:
+                    return _aggregate_snapshot(state)
+            _validate_budget_state(state)
             return state
         except Exception as error:
             raise DevelopmentSecretError("Cloud validation budget data is invalid or unavailable") from error
 
-    def _write_budget_state(self, state: dict[str, int]) -> None:
+    def _write_budget_state(self, state: dict[str, Any]) -> None:
+        _validate_budget_state(state)
         secure_file = not self.budget_path.exists()
         _atomic_protected_write(
             self.budget_path,
@@ -367,40 +462,268 @@ def _empty_budget_state() -> dict[str, int]:
     }
 
 
+_AGGREGATE_FIELDS = tuple(field for field in _empty_budget_state() if field != "version")
+
+
+def _legacy_budget_state() -> dict[str, int]:
+    return _empty_budget_state()
+
+
+def _new_budget_state() -> dict[str, Any]:
+    state: dict[str, Any] = _empty_budget_state()
+    state.update({
+        "version": 2,
+        "reservations": [],
+        "legacy_unattributed": None,
+        "legacy_migrated_at": None,
+    })
+    return state
+
+
+def _aggregate_snapshot(state: dict[str, Any]) -> dict[str, int]:
+    return {"version": state["version"], **{field: state[field] for field in _AGGREGATE_FIELDS}}
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _valid_bounded_identifier(value: object, maximum: int) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= maximum and not any(ord(char) < 32 for char in value)
+
+
+def _find_reservation(state: dict[str, Any], reservation_id: str) -> dict[str, Any]:
+    if not isinstance(reservation_id, str):
+        raise CloudReservationError("Cloud request reservation was not found")
+    for reservation in state["reservations"]:
+        if reservation["reservation_id"] == reservation_id:
+            return reservation
+    raise CloudReservationError("Cloud request reservation was not found")
+
+
+def _process_is_running(process_id: int) -> bool:
+    if process_id == os.getpid():
+        return True
+    if os.name == "nt":
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        kernel32.GetExitCodeProcess.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+        handle = kernel32.OpenProcess(0x1000, 0, process_id)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_uint32()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(process_id, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _recover_interrupted_reservations(state: dict[str, Any]) -> bool:
+    changed = False
+    for reservation in state["reservations"]:
+        if reservation["terminal_outcome"] is not None:
+            continue
+        if _process_is_running(reservation["process_id"]):
+            continue
+        reservation["terminal_outcome"] = (
+            "uncertain" if reservation["dispatch_initiated_at"] is not None else "not_dispatched"
+        )
+        reservation["terminal_timestamp"] = _utc_now()
+        changed = True
+    return changed
+
+
+def _validate_budget_state(state: dict[str, Any]) -> None:
+    expected = set(_new_budget_state())
+    if set(state) != expected or state.get("version") != 2:
+        raise ValueError("invalid budget data")
+    for field in _AGGREGATE_FIELDS:
+        if type(state[field]) is not int or state[field] < 0:
+            raise ValueError("invalid budget data")
+    if not isinstance(state["reservations"], list) or len(state["reservations"]) > MAX_REQUESTS:
+        raise ValueError("invalid budget data")
+    ids: set[str] = set()
+    required = {
+        "reservation_id", "run_id", "correlation_id", "provider_id", "model_id",
+        "reserved_input_bytes", "reserved_output_tokens", "reserved_cost_nano_usd",
+        "reservation_timestamp", "process_id", "dispatch_initiated_at", "terminal_outcome",
+        "terminal_timestamp", "provider_input_tokens", "provider_output_tokens",
+    }
+    allowed_outcomes = {None, "completed", "provider_failed", "cancelled_uncertain", "uncertain", "not_dispatched"}
+    for item in state["reservations"]:
+        if not isinstance(item, dict) or set(item) != required:
+            raise ValueError("invalid budget data")
+        try:
+            UUID(item["reservation_id"])
+            UUID(item["run_id"])
+            UUID(item["correlation_id"])
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError("invalid budget data") from None
+        if item["reservation_id"] in ids:
+            raise ValueError("invalid budget data")
+        ids.add(item["reservation_id"])
+        if not _valid_bounded_identifier(item["provider_id"], 64) or not _valid_bounded_identifier(item["model_id"], 256):
+            raise ValueError("invalid budget data")
+        for field in ("reserved_input_bytes", "reserved_output_tokens", "reserved_cost_nano_usd", "process_id"):
+            if type(item[field]) is not int or item[field] < 0 or (field == "process_id" and item[field] == 0):
+                raise ValueError("invalid budget data")
+        if item["terminal_outcome"] not in allowed_outcomes:
+            raise ValueError("invalid budget data")
+        for field in ("provider_input_tokens", "provider_output_tokens"):
+            if item[field] is not None and (type(item[field]) is not int or item[field] < 0):
+                raise ValueError("invalid budget data")
+        for field in ("reservation_timestamp", "dispatch_initiated_at", "terminal_timestamp"):
+            if item[field] is not None and (not isinstance(item[field], str) or len(item[field]) > 40):
+                raise ValueError("invalid budget data")
+        if (item["terminal_outcome"] is None) != (item["terminal_timestamp"] is None):
+            raise ValueError("invalid budget data")
+        if item["terminal_outcome"] == "not_dispatched" and item["dispatch_initiated_at"] is not None:
+            raise ValueError("invalid budget data")
+        if item["terminal_outcome"] not in (None, "not_dispatched") and item["dispatch_initiated_at"] is None:
+            raise ValueError("invalid budget data")
+        if item["dispatch_initiated_at"] is not None and item["reservation_timestamp"] is None:
+            raise ValueError("invalid budget data")
+    legacy = state["legacy_unattributed"]
+    if legacy is not None and (not isinstance(legacy, dict) or set(legacy) != set(_legacy_budget_state())
+                               or any(type(value) is not int or value < 0 for value in legacy.values())):
+        raise ValueError("invalid budget data")
+    baseline = legacy or _empty_budget_state()
+    expected_totals = {
+        "requests_reserved": baseline["requests_reserved"] + len(state["reservations"]),
+        "input_bytes_reserved": baseline["input_bytes_reserved"] + sum(
+            item["reserved_input_bytes"] for item in state["reservations"]
+        ),
+        "output_tokens_reserved": baseline["output_tokens_reserved"] + sum(
+            item["reserved_output_tokens"] for item in state["reservations"]
+        ),
+        "estimated_cost_nano_usd": baseline["estimated_cost_nano_usd"] + sum(
+            item["reserved_cost_nano_usd"] for item in state["reservations"]
+        ),
+        "provider_input_tokens_reported": baseline["provider_input_tokens_reported"] + sum(
+            item["provider_input_tokens"] or 0 for item in state["reservations"]
+        ),
+        "provider_output_tokens_reported": baseline["provider_output_tokens_reported"] + sum(
+            item["provider_output_tokens"] or 0 for item in state["reservations"]
+        ),
+    }
+    if any(state[field] != value for field, value in expected_totals.items()):
+        raise ValueError("invalid budget data")
+
+
 class CloudRequestBudget:
     """Per-adapter serialized request reservations, optionally persisted with DPAPI."""
 
     def __init__(self, secrets_store: DevelopmentCloudSecrets | None = None):
         self._store = secrets_store
-        self._memory = _empty_budget_state()
+        self._memory = _new_budget_state()
         self._lock = asyncio.Lock()
         self._memory_lock = threading.Lock()
 
-    async def reserve(self, payload: dict[str, Any], output_tokens: int) -> None:
+    async def reserve(
+        self,
+        payload: dict[str, Any],
+        output_tokens: int,
+        *,
+        run_id: UUID | None = None,
+        correlation_id: UUID | None = None,
+        provider_id: str = "test-provider",
+        model_id: str = "test-model",
+    ) -> str:
+        reservation_run_id = run_id or uuid4()
+        reservation_correlation_id = correlation_id or uuid4()
         async with self._lock:
             if self._store is not None:
-                self._store.reserve(payload, output_tokens)
-                return
+                return self._store.reserve(
+                    payload, output_tokens, run_id=reservation_run_id,
+                    correlation_id=reservation_correlation_id, provider_id=provider_id, model_id=model_id,
+                )
             with self._memory_lock:
-                _reserve_in_memory(self._memory, payload, output_tokens)
+                return _reserve_in_memory(
+                    self._memory, payload, output_tokens, run_id=reservation_run_id,
+                    correlation_id=reservation_correlation_id, provider_id=provider_id, model_id=model_id,
+                )
 
-    async def record_provider_usage(self, input_tokens: int | None, output_tokens: int | None) -> None:
+    async def mark_dispatch_initiated(self, reservation_id: str) -> None:
         async with self._lock:
             if self._store is not None:
-                self._store.record_provider_usage(input_tokens, output_tokens)
+                self._store.mark_dispatch_initiated(reservation_id)
             else:
                 with self._memory_lock:
-                    self._memory["provider_input_tokens_reported"] += max(0, input_tokens or 0)
-                    self._memory["provider_output_tokens_reported"] += max(0, output_tokens or 0)
+                    reservation = _find_reservation(self._memory, reservation_id)
+                    if reservation["terminal_outcome"] is not None or reservation["dispatch_initiated_at"] is not None:
+                        raise CloudReservationError("Cloud request dispatch transition is invalid")
+                    reservation["dispatch_initiated_at"] = _utc_now()
+
+    async def finish_reservation(
+        self,
+        reservation_id: str,
+        outcome: str,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> bool:
+        if outcome not in {"completed", "provider_failed", "cancelled_uncertain", "uncertain", "not_dispatched"}:
+            raise CloudReservationError("Cloud request terminal outcome is invalid")
+        for value in (input_tokens, output_tokens):
+            if value is not None and (type(value) is not int or value < 0):
+                raise CloudReservationError("Cloud usage metadata is invalid")
+        async with self._lock:
+            if self._store is not None:
+                return self._store.finish_reservation(
+                    reservation_id, outcome, input_tokens, output_tokens
+                )
+            with self._memory_lock:
+                reservation = _find_reservation(self._memory, reservation_id)
+                if reservation["terminal_outcome"] is not None:
+                    same = (
+                        reservation["terminal_outcome"] == outcome
+                        and reservation["provider_input_tokens"] == input_tokens
+                        and reservation["provider_output_tokens"] == output_tokens
+                    )
+                    if same:
+                        return False
+                    raise CloudReservationError("Cloud request was already finalized")
+                if outcome == "not_dispatched" and reservation["dispatch_initiated_at"] is not None:
+                    raise CloudReservationError("Dispatched Cloud request cannot be marked not dispatched")
+                if outcome != "not_dispatched" and reservation["dispatch_initiated_at"] is None:
+                    raise CloudReservationError("Cloud request was not marked for dispatch")
+                reservation.update({
+                    "terminal_outcome": outcome,
+                    "terminal_timestamp": _utc_now(),
+                    "provider_input_tokens": input_tokens,
+                    "provider_output_tokens": output_tokens,
+                })
+                if input_tokens is not None:
+                    self._memory["provider_input_tokens_reported"] += input_tokens
+                if output_tokens is not None:
+                    self._memory["provider_output_tokens_reported"] += output_tokens
+                return True
 
     def snapshot(self) -> dict[str, int]:
         if self._store is not None:
             return self._store.budget_snapshot()
         with self._memory_lock:
-            return self._memory.copy()
+            return _aggregate_snapshot(self._memory)
 
 
-def _reserve_in_memory(state: dict[str, int], payload: dict[str, Any], output_tokens: int) -> None:
+def _reserve_in_memory(
+    state: dict[str, Any], payload: dict[str, Any], output_tokens: int, *,
+    run_id: UUID, correlation_id: UUID, provider_id: str, model_id: str,
+) -> str:
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     input_bytes = state["input_bytes_reserved"] + len(encoded)
     output_total = state["output_tokens_reserved"] + output_tokens
@@ -414,9 +737,31 @@ def _reserve_in_memory(state: dict[str, int], payload: dict[str, Any], output_to
         raise CloudBudgetExceeded("Cloud validation input limit reached")
     if output_total > MAX_OUTPUT_TOKENS or cost > MAX_ESTIMATED_COST_NANO_USD:
         raise CloudBudgetExceeded("Cloud validation output or estimated cost limit reached")
+    if not _valid_bounded_identifier(provider_id, 64) or not _valid_bounded_identifier(model_id, 256):
+        raise CloudBudgetExceeded("Cloud provider configuration is invalid")
     state.update({
         "requests_reserved": requests,
         "input_bytes_reserved": input_bytes,
         "output_tokens_reserved": output_total,
         "estimated_cost_nano_usd": cost,
     })
+    reservation_id = str(uuid4())
+    state["reservations"].append({
+        "reservation_id": reservation_id,
+        "run_id": str(run_id),
+        "correlation_id": str(correlation_id),
+        "provider_id": provider_id,
+        "model_id": model_id,
+        "reserved_input_bytes": len(encoded),
+        "reserved_output_tokens": output_tokens,
+        "reserved_cost_nano_usd": len(encoded) * INPUT_NANO_USD_PER_TOKEN
+        + output_tokens * OUTPUT_NANO_USD_PER_TOKEN,
+        "reservation_timestamp": _utc_now(),
+        "process_id": os.getpid(),
+        "dispatch_initiated_at": None,
+        "terminal_outcome": None,
+        "terminal_timestamp": None,
+        "provider_input_tokens": None,
+        "provider_output_tokens": None,
+    })
+    return reservation_id

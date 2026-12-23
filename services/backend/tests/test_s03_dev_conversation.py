@@ -1,13 +1,16 @@
 """Development-only conversation route checks without provider network access."""
 
 from collections.abc import AsyncIterator
+import asyncio
 from io import StringIO
 import json
 import logging
 import sys
+import threading
 from uuid import uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -29,7 +32,11 @@ from s04.dev_app import create_s04_demo_app
 from s04.dev_cloud_security import CloudRequestBudget
 from intelligence.openai_responses import OpenAIResponsesAdapter
 from intelligence.observability import emit_execution_event
-from tools.s04_dev_server import configure_execution_diagnostics
+from tools.s04_dev_server import (
+    _BestEffortQueueHandler,
+    _BestEffortStreamHandler,
+    configure_execution_diagnostics,
+)
 
 
 SIGNING_KEY = b"s04-dev-test-signing-key-32-bytes-minimum"
@@ -356,9 +363,20 @@ def test_development_execution_diagnostics_reach_stderr_without_sensitive_values
     original_level = logger.level
     original_propagate = logger.propagate
     output = StringIO()
+    written = threading.Event()
+
+    class SignalingStream:
+        def write(self, text):
+            result = output.write(text)
+            written.set()
+            return result
+
+        def flush(self):
+            return output.flush()
+
     try:
         logger.handlers = []
-        monkeypatch.setattr(sys, "stderr", output)
+        monkeypatch.setattr(sys, "stderr", SignalingStream())
         configure_execution_diagnostics()
         emit_execution_event(
             run_id=uuid4(),
@@ -367,6 +385,7 @@ def test_development_execution_diagnostics_reach_stderr_without_sensitive_values
             provider_id="openai",
             model_id="gpt-synthetic-test",
         )
+        assert written.wait(timeout=2)
         text = output.getvalue()
         assert '"event":"provider_request_started"' in text
         assert "Authorization" not in text
@@ -379,6 +398,85 @@ def test_development_execution_diagnostics_reach_stderr_without_sensitive_values
         logger.handlers = original_handlers
         logger.setLevel(original_level)
         logger.propagate = original_propagate
+
+
+def test_diagnostic_sink_exception_does_not_break_completed_authorized_tool_round_trip(
+    database, engine, monkeypatch
+):
+    seed_demo_tenants(database)
+    from intelligence import observability
+
+    adapter = DeterministicConversationAdapter(propose_read=True)
+    app = create_s04_demo_app(
+        engine, SIGNING_KEY, BOOTSTRAP_SECRET, cloud_adapter_override=adapter
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "Summarize the authorized synthetic rental record."},
+            headers=_session_headers(client),
+        )
+    assert response.status_code == 200
+    assert "I found the authorized synthetic rental record." in response.text
+    assert '"status":"completed"' in response.text
+
+
+def test_failing_stderr_sink_is_contained_without_recursive_logging(monkeypatch):
+    class FailingStderr:
+        def write(self, _text):
+            raise OSError("synthetic stderr unavailable")
+
+        def flush(self):
+            raise OSError("synthetic stderr unavailable")
+
+    logger = logging.getLogger("foundation.diagnostic")
+    old_handlers, old_propagate = logger.handlers[:], logger.propagate
+    try:
+        logger.handlers = []
+        monkeypatch.setattr(sys, "stderr", FailingStderr())
+        configure_execution_diagnostics()
+        emit_execution_event(run_id=uuid4(), correlation_id=uuid4(), event="synthetic")
+    finally:
+        for handler in logger.handlers:
+            if handler not in old_handlers:
+                handler.close()
+        logger.handlers = old_handlers
+        logger.propagate = old_propagate
+
+
+def test_diagnostic_queue_is_bounded_and_drops_without_blocking():
+    import queue
+
+    messages = queue.Queue(maxsize=1)
+    handler = _BestEffortQueueHandler(messages)
+    first = logging.LogRecord("foundation.diagnostic", logging.INFO, __file__, 1, "one", (), None)
+    second = logging.LogRecord("foundation.diagnostic", logging.INFO, __file__, 2, "two", (), None)
+    handler.enqueue(first)
+    handler.enqueue(second)
+    assert messages.qsize() == 1
+
+
+def test_best_effort_stream_handler_contains_sink_exception():
+    class FailingStream:
+        def write(self, _text):
+            raise OSError("synthetic stderr unavailable")
+
+        def flush(self):
+            raise OSError("synthetic stderr unavailable")
+
+    handler = _BestEffortStreamHandler(FailingStream())
+    record = logging.LogRecord("foundation.diagnostic", logging.INFO, __file__, 1, "{}", (), None)
+    handler.emit(record)
+
+
+def test_diagnostic_emission_does_not_swallow_cancellation(monkeypatch):
+    from intelligence import observability
+
+    monkeypatch.setattr(
+        observability._logger, "info", lambda *_args, **_kwargs: (_ for _ in ()).throw(asyncio.CancelledError())
+    )
+    with pytest.raises(asyncio.CancelledError):
+        emit_execution_event(run_id=uuid4(), correlation_id=uuid4(), event="synthetic")
 
 
 def test_s03_cloud_route_is_unavailable_without_explicit_development_configuration(database, engine):

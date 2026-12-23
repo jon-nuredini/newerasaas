@@ -2,7 +2,9 @@
 import asyncio
 import json
 import logging
+import logging.handlers
 import os
+import queue
 import ssl
 import sys
 import tempfile
@@ -12,18 +14,46 @@ from s02.database import create_application_engine
 from s04.dev_app import create_s04_demo_app
 from s04.observability import RedactingFilter
 
+_diagnostic_listener = None
+
+
+class _BestEffortQueueHandler(logging.handlers.QueueHandler):
+    """Never wait for an optional diagnostic sink or recurse on a full queue."""
+
+    def enqueue(self, record):
+        try:
+            self.queue.put_nowait(record)
+        except queue.Full:
+            return
+
+
+class _BestEffortStreamHandler(logging.StreamHandler):
+    def emit(self, record):
+        try:
+            message = self.format(record)
+            self.stream.write(message + self.terminator)
+            self.flush()
+        except Exception:
+            return
+
 
 def configure_execution_diagnostics():
     """Send only redacted structured execution metadata to the dev terminal."""
+    global _diagnostic_listener
     logger = logging.getLogger("foundation.diagnostic")
     logger.setLevel(logging.INFO)
     logger.propagate = False
     if not any(getattr(handler, "_foundation_s04_diagnostic", False) for handler in logger.handlers):
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setLevel(logging.INFO)
-        handler.addFilter(RedactingFilter())
+        messages = queue.Queue(maxsize=256)
+        sink = _BestEffortStreamHandler(sys.stderr)
+        sink.setLevel(logging.INFO)
+        sink.addFilter(RedactingFilter())
+        listener = logging.handlers.QueueListener(messages, sink, respect_handler_level=True)
+        listener.start()
+        handler = _BestEffortQueueHandler(messages)
         handler._foundation_s04_diagnostic = True
         logger.addHandler(handler)
+        _diagnostic_listener = listener
 
 
 def read_startup_message():

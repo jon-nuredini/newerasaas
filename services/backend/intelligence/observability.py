@@ -53,4 +53,9 @@ def emit_execution_event(
         "reserved_output_tokens": reserved_output_tokens,
         "provider_event_category": provider_event_category,
     }
-    _logger.info(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+    try:
+        _logger.info(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+    except Exception:
+        # Diagnostics are optional. Never recurse through a failing sink, and do
+        # not catch BaseException so cancellation and process-control signals pass.
+        return

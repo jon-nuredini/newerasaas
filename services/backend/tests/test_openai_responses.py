@@ -4,6 +4,7 @@ import json
 import asyncio
 from functools import wraps
 from uuid import uuid4
+import pytest
 
 import httpx
 
@@ -113,7 +114,8 @@ async def test_openai_tool_proposal_is_mapped_to_server_tool_and_round_trips_cal
             body = response_stream(
                 event(
                     "response.output_item.done",
-                    item={"type": "function_call", "call_id": "call_synthetic_123", "name": "tool_0",
+                    item={"id": "item_synthetic_1", "type": "function_call",
+                          "call_id": "call_synthetic_123", "name": "tool_0",
                           "arguments": '{"limit":2}'},
                 ),
                 event("response.completed", response={"status": "completed", "usage": {}}),
@@ -164,7 +166,7 @@ async def test_openai_adapter_rejects_malformed_and_unknown_tool_proposals():
     async def handler(request):
         body = response_stream(
             event("response.output_item.done",
-                  item={"type": "function_call", "call_id": "call_1", "name": "unregistered",
+                  item={"id": "item_1", "type": "function_call", "call_id": "call_1", "name": "unregistered",
                         "arguments": '{"limit":1}'}),
             event("response.completed", response={"status": "completed", "usage": {}}),
         )
@@ -177,6 +179,130 @@ async def test_openai_adapter_rejects_malformed_and_unknown_tool_proposals():
     )]
     assert events[-1].kind == "failed"
     assert events[-1].error.code.value == "invalid_response"
+    assert not any(item.kind == "tool_proposal" for item in events)
+    await client.aclose()
+
+
+@pytest.mark.parametrize(
+    "final_item",
+    [
+        {"id": "item_1", "type": "function_call", "call_id": "call_other", "name": "tool_0",
+         "arguments": '{"limit":2}'},
+        {"id": "item_1", "type": "function_call", "call_id": "call_1", "name": "tool_1",
+         "arguments": '{"limit":2}'},
+        {"id": "item_1", "type": "function_call", "call_id": "call_1", "name": "tool_0",
+         "arguments": '{"limit":3}'},
+    ],
+    ids=("conflicting-call-id", "conflicting-function-name", "conflicting-final-arguments"),
+)
+@_run_async
+async def test_openai_conflicting_final_function_metadata_never_proposes_tool(final_item):
+    tool = tool_definition()
+    continuation_attempts = 0
+
+    async def handler(_request):
+        nonlocal continuation_attempts
+        continuation_attempts += 1
+        body = response_stream(
+            event("response.output_item.added", item={
+                "id": "item_1", "type": "function_call", "call_id": "call_1",
+                "name": "tool_0", "arguments": "",
+            }),
+            event("response.function_call_arguments.delta", item_id="item_1", delta='{"limit":'),
+            event("response.function_call_arguments.delta", item_id="item_1", delta="2}"),
+            event("response.function_call_arguments.done", item_id="item_1", arguments='{"limit":2}'),
+            event("response.output_item.done", item=final_item),
+            event("response.completed", response={"status": "completed", "usage": {}}),
+        )
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OpenAIResponsesAdapter(api_key="synthetic-api-key", model_id="gpt-test", client=client)
+    events = [item async for item in adapter.stream(model_request(tools=(tool,)), CancellationSignal())]
+    assert events[-1].kind == "failed"
+    assert not any(item.kind == "tool_proposal" for item in events)
+    assert continuation_attempts == 1
+    await client.aclose()
+
+
+@_run_async
+async def test_diagnostic_sink_failure_does_not_interrupt_budget_dispatch_or_completion(monkeypatch):
+    from intelligence import observability
+
+    calls = 0
+
+    async def handler(_request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, text=response_stream(
+            event("response.output_text.delta", delta="synthetic completed response"),
+            event("response.completed", response={
+                "status": "completed", "usage": {"input_tokens": 11, "output_tokens": 4}
+            }),
+        ), headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        observability._logger, "info",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("synthetic diagnostic sink failure")),
+    )
+    budget = CloudRequestBudget()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-api-key", model_id="gpt-test", client=client, budget=budget
+    )
+    events = [item async for item in adapter.stream(model_request(), CancellationSignal())]
+    assert calls == 1
+    assert events[-1].kind == "completed"
+    assert "synthetic completed response" == "".join(
+        item.text for item in events if item.kind == "text_delta"
+    )
+    assert budget.snapshot()["requests_reserved"] == 1
+    assert budget.snapshot()["provider_input_tokens_reported"] == 11
+    assert budget.snapshot()["provider_output_tokens_reported"] == 4
+    await client.aclose()
+
+
+@_run_async
+async def test_openai_duplicate_function_item_addition_is_rejected():
+    async def handler(_request):
+        item = {"id": "item_1", "type": "function_call", "call_id": "call_1",
+                "name": "tool_0", "arguments": ""}
+        return httpx.Response(200, text=response_stream(
+            event("response.output_item.added", item=item),
+            event("response.output_item.added", item=item),
+            event("response.function_call_arguments.done", item_id="item_1", arguments='{"limit":2}'),
+            event("response.output_item.done", item={**item, "arguments": '{"limit":2}'}),
+            event("response.completed", response={"status": "completed", "usage": {}}),
+        ))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OpenAIResponsesAdapter(api_key="synthetic-api-key", model_id="gpt-test", client=client)
+    events = [item async for item in adapter.stream(
+        model_request(tools=(tool_definition(),)), CancellationSignal()
+    )]
+    assert events[-1].kind == "failed"
+    assert not any(item.kind == "tool_proposal" for item in events)
+    await client.aclose()
+
+
+@pytest.mark.parametrize("terminal_type", ["response.failed", "response.incomplete", "error"])
+@_run_async
+async def test_openai_failed_or_incomplete_turn_never_releases_buffered_tool_proposal(terminal_type):
+    async def handler(_request):
+        return httpx.Response(200, text=response_stream(
+            event("response.output_item.done", item={
+                "id": "item_1", "type": "function_call", "call_id": "call_1",
+                "name": "tool_0", "arguments": '{"limit":2}', "status": "completed",
+            }),
+            event(terminal_type, response={"status": terminal_type.removeprefix("response.")}),
+        ), headers={"content-type": "text/event-stream"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OpenAIResponsesAdapter(api_key="synthetic-api-key", model_id="gpt-test", client=client)
+    events = [item async for item in adapter.stream(
+        model_request(tools=(tool_definition(),)), CancellationSignal()
+    )]
+    assert events[-1].kind == "failed"
     assert not any(item.kind == "tool_proposal" for item in events)
     await client.aclose()
 
@@ -250,15 +376,24 @@ async def test_provider_error_exposes_only_safe_status_code():
 
 @_run_async
 async def test_provider_timeout_is_normalized_without_exception_details():
+    calls = 0
+
     async def handler(request):
+        nonlocal calls
+        calls += 1
         raise httpx.ReadTimeout("synthetic timeout detail must not escape", request=request)
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    adapter = OpenAIResponsesAdapter(api_key="synthetic-api-key", model_id="gpt-test", client=client)
+    budget = CloudRequestBudget()
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-api-key", model_id="gpt-test", client=client, budget=budget
+    )
     events = [item async for item in adapter.stream(model_request(), CancellationSignal())]
     assert events[-1].kind == "failed"
     assert events[-1].error.code.value == "timeout"
     assert "synthetic timeout detail" not in str(events[-1].model_dump())
+    assert calls == 1
+    assert budget._memory["reservations"][0]["terminal_outcome"] == "uncertain"
     await client.aclose()
 
 
@@ -292,6 +427,65 @@ async def test_cancelled_run_is_rejected_before_provider_transmission():
     events = [item async for item in adapter.stream(model_request(), cancellation)]
     assert not called
     assert events[-1].kind == "cancelled"
+    await client.aclose()
+
+
+@_run_async
+async def test_cancellation_after_dispatch_is_accounted_as_uncertain_without_retry():
+    cancellation = CancellationSignal()
+    calls = 0
+
+    async def handler(_request):
+        nonlocal calls
+        calls += 1
+        cancellation.cancel()
+        return httpx.Response(200, text=response_stream(
+            event("response.output_text.delta", delta="late response")
+        ), headers={"content-type": "text/event-stream"})
+
+    budget = CloudRequestBudget()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-api-key", model_id="gpt-test", client=client, budget=budget
+    )
+    events = [item async for item in adapter.stream(model_request(), cancellation)]
+    assert calls == 1
+    assert events[-1].kind == "cancelled"
+    assert budget._memory["reservations"][0]["dispatch_initiated_at"] is not None
+    assert budget._memory["reservations"][0]["terminal_outcome"] == "cancelled_uncertain"
+    await client.aclose()
+
+
+@_run_async
+async def test_cancellation_after_reservation_but_before_dispatch_is_not_sent(monkeypatch):
+    from intelligence import observability
+
+    cancellation = CancellationSignal()
+    called = False
+
+    async def handler(_request):
+        nonlocal called
+        called = True
+        return httpx.Response(200, text="")
+
+    original_info = observability._logger.info
+
+    def cancel_after_reservation(message, *args, **kwargs):
+        if '"provider_budget_reservation"' in str(message):
+            cancellation.cancel()
+        return original_info(message, *args, **kwargs)
+
+    monkeypatch.setattr(observability._logger, "info", cancel_after_reservation)
+    budget = CloudRequestBudget()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-api-key", model_id="gpt-test", client=client, budget=budget
+    )
+    events = [item async for item in adapter.stream(model_request(), cancellation)]
+    assert not called
+    assert events[-1].kind == "cancelled"
+    assert budget._memory["reservations"][0]["dispatch_initiated_at"] is None
+    assert budget._memory["reservations"][0]["terminal_outcome"] == "not_dispatched"
     await client.aclose()
 
 
