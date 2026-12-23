@@ -50,3 +50,20 @@ The two-request historical discrepancy is not attributed. The encrypted ledger r
 ### Published review baseline
 
 Source correction commit: `862f4d79cda932e90517c9ba9ada2982f332aaf9`. Published review candidate at exact CI: `e42307df5d9477865b3c3d7ad65d34b03d797255` on `codex/p02-intelligence`. Exact-revision GitHub Actions run `51382032365` passed Windows checks, Linux desktop, and restricted PostgreSQL security. Review the actual published source and the package at the repository head, verify ancestry and any documentation-only descendant, and do not use earlier CI as evidence for changed source. The account/billing restriction did not block this run. No live provider call is part of this review.
+
+## Focused re-review: execution integrity and request accounting
+
+The founder reports a separate GOV-001 **REQUIRE CHANGES** disposition for candidate `20b86b44af220bd485504f622e9622f2cef64c10`, source `862f4d79cda932e90517c9ba9ada2982f332aaf9`, CI `51384663961`. That review verified the earlier tool-proposal/usage ordering remediation and found REV-01 (conflicting final function-call identity accepted) and REV-02 (diagnostic sink exceptions interrupt execution). Historical request attribution remains a separate blocker. Do not reopen unrelated P01, P02-S01 or P02-S02 work.
+
+The remediation source commit is `f78b1bd009180f288cd2f55355f28c4e30a985b9`. Before review, verify the exact current handoff revision and that the implementation tree matches this source commit, with only scoped documentation descendants. Review actual source, not only reports. Reviewer identity and session provenance for the triggering review were not supplied in this handoff; establish and disclose your own provenance and participation.
+
+### Required checks
+
+- Challenge function-item lifecycle consistency across item identity, call ID, function name, fragmented/final arguments and completion status. Verify conflicting metadata, duplicate additions, malformed/incomplete/failed/cancelled responses cannot produce a tool proposal or continuation. Verify sparse metadata, valid fragmented arguments and the single-proposal/successful-completion gate.
+- Challenge best-effort diagnostic emission. Verify failing Python logging handlers and stderr do not interrupt ordinary execution or recursively invoke the failing sink. Verify cancellation and process-control exceptions are not suppressed. Verify the bounded queue drops optional diagnostics rather than blocking request execution; assess diagnostic-loss implications.
+- Inspect durable request-level accounting, including random IDs, run/correlation and provider/model attribution, limits, atomic reserve-plus-record persistence, dispatch-intent distinction, terminal/uncertain lifecycle, interruption recovery, exact-once usage application and no retry of uncertain requests.
+- Independently reproduce concurrent/multi-process reservation limits, write failure, pre- and post-dispatch cancellation, process interruption, and v1 migration using disposable copies only. Confirm the six original aggregate values remain exact and no fabricated historical request rows appear.
+- Confirm deterministic suites cannot contact the provider and did not alter the active ledger. Do not inspect the configured API credential, reset/refund/replenish the budget, or make a live provider request.
+- Reuse unchanged P01/S01/S02 review evidence proportionately. The implementation-session full backend suite passed 180 tests against restricted PostgreSQL 17.12; reproduce focused checks and inspect exact-revision CI for the final handoff. These tests do not establish live-model behavior.
+
+For each finding, state severity, source location, concrete mechanism, reproducibility, impact, minimum correction and blocking status. Keep REV-01 and REV-02 pending until independently verified. Keep historical request attribution separate from prospective accounting integrity. Return an explicit GOV-001 verdict. Do not make S03 acceptance or live-evaluation authorization decisions.

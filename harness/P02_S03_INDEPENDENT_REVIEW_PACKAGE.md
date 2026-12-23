@@ -95,3 +95,20 @@ The source correction was published as `862f4d79cda932e90517c9ba9ada2982f332aaf9
 ## Required reviewer output
 
 Return a GOV-001 verdict: APPROVE, REQUIRE CHANGES, REJECT or BLOCKED. Findings must include severity, source location, concrete failure mechanism, reproduction, impact, minimum correction and blocking status. Separate source defects, missing native deterministic execution, missing live evidence and deferred S04/S07 obligations. Do not mark S03 accepted, authorize S04 or claim production readiness.
+
+## Targeted execution-integrity remediation handoff - 2026-12-23
+
+The founder reports that the separate GOV-001 review of candidate `20b86b44af220bd485504f622e9622f2cef64c10`, source `862f4d79cda932e90517c9ba9ada2982f332aaf9`, CI `51384663961`, returned **REQUIRE CHANGES**. It verified the earlier event-ordering fix and identified REV-01, conflicting final function-call identity, and REV-02, diagnostic sink exceptions interrupting execution. Historical request attribution is a distinct blocker. Reviewer identity and session details were not supplied with this disposition.
+
+Implementation commit `f78b1bd009180f288cd2f55355f28c4e30a985b9` contains the scoped corrections and deterministic tests. Review the exact branch-head handoff and verify it descends from this source commit without unrelated source changes. The validation report records the details and the 180-test full backend result. Tests used deterministic provider transport and restricted PostgreSQL; they are not live-provider evidence. The active development ledger was not migrated or rewritten. Disposable v1-to-v2 migration tests preserve the historical aggregate exactly and create no historical request rows.
+
+### Focused re-review scope
+
+1. Confirm repeated function-call item ID, call ID, function name, finalized arguments and completion state cannot conflict or be overwritten; confirm sparse metadata is handled according to the provider event lifecycle.
+2. Confirm duplicate item additions, malformed/failed/incomplete/cancelled responses cannot release a proposal, dispatch a tool or prepare a continuation; confirm valid fragmented arguments and successful completion still work.
+3. Confirm diagnostic logger/stderr failures and a saturated bounded diagnostic queue cannot interrupt ordinary execution, while cancellation and process-control exceptions are not suppressed. Assess the documented best-effort drop behavior.
+4. Inspect request-level reservation persistence, atomic aggregate updates, concurrency locking, one-time usage application, interruption recovery to uncertain outcomes, pre/post-dispatch cancellation, and fail-closed persistence behavior.
+5. Verify v1 aggregate migration on disposable copies preserves 5 requests, 7,159 input-byte proxy units, 6,000 output tokens, `$0.03236925` estimated reservation, and 1,605/314 provider-reported input/output tokens without fabricating historical request records.
+6. Verify deterministic tests did not change the active development ledger; do not inspect the configured credential or make provider requests.
+
+REV-01 and REV-02 are **implemented, pending independent verification**. Historical attribution remains **UNRESOLVED** and live evaluation remains blocked. Do not mark findings VERIFIED CLOSED, authorize a live retest, accept S03, or begin S04 based on this implementation-session evidence.
