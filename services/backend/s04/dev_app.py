@@ -80,6 +80,7 @@ def create_s04_demo_app(
                 if deterministic_simulation
                 else create_business_tool_registry()
             ),
+            include_evaluation_receipts=True,
         )
         if cloud_adapter is not None
         else None

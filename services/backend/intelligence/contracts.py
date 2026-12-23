@@ -83,6 +83,44 @@ class ToolDefinition(ContractModel):
     input_schema: dict[str, JsonValue]
 
 
+class ToolExecutionReceipt(ContractModel):
+    """Bounded execution-boundary hashes used only by the isolated dev composition."""
+
+    tool_id: str = Field(min_length=1, max_length=128)
+    call_reference_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    proposed_arguments_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    validated_arguments_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    dispatched_arguments_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    role_authorization: Literal["allowed", "denied", "not_checked"] = "not_checked"
+    entitlement: Literal["allowed", "denied", "not_checked"] = "not_checked"
+    dispatch_state: Literal["not_started", "started", "completed", "failed", "cancelled_uncertain"] = "not_started"
+    result_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    result_domain: Literal["rental", "agency"] | None = None
+    result_record_count: int | None = Field(default=None, ge=0, le=50)
+    continuation_iteration: int | None = Field(default=None, ge=1, le=4)
+    continuation_completed: bool = False
+
+
+class ExecutionReceipt(ContractModel):
+    """Payload-free, run-scoped execution evidence for development evaluation."""
+
+    version: Literal["1"] = "1"
+    run_id: UUID
+    correlation_id: UUID
+    actor_id: UUID
+    organization_id: UUID
+    role: Literal["owner", "employee", "denied"]
+    provider_id: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=256)
+    provider_turns_started: int = Field(ge=0, le=4)
+    provider_turns_completed: int = Field(ge=0, le=4)
+    tool_calls: tuple[ToolExecutionReceipt, ...] = Field(max_length=3)
+    terminal_status: Literal["completed", "failed", "denied", "cancelled", "timed_out"]
+    terminal_error_code: str | None = Field(default=None, max_length=64)
+    duration_ms: int = Field(ge=0)
+    assistant_response_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class StructuredOutputSpec(ContractModel):
     version: Literal["1"] = CONTRACT_VERSION
     schema_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")

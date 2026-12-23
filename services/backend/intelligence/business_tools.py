@@ -85,7 +85,15 @@ def create_business_tool_registry() -> ToolRegistry:
                 definition=ToolDefinition(
                     tool_id=tool_id,
                     schema_version="1",
-                    description=f"Read synthetic {domain} records in the currently authorized organization.",
+                    description=(
+                        f"Read-only {domain} record lookup in the server-authorized current organization. "
+                        "Use record_id only for an exact record lookup; without it, list up to limit "
+                        "matching records. This tool cannot search by renter, customer, property, "
+                        "project or other attributes. It cannot calculate availability or create "
+                        "or modify business records, and cannot create, confirm, update or cancel reservations. "
+                        "Ask for an exact record identifier "
+                        "when the requested record is ambiguous."
+                    ),
                     operation="read",
                     input_schema=model.model_json_schema(),
                 ),

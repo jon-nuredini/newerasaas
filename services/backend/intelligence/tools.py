@@ -182,6 +182,7 @@ def authorize_and_run_tool(
     arguments: ToolArguments,
     *,
     run_id: UUID,
+    decision_observer=None,
 ) -> ToolResult:
     """Recheck current P01 authorization in the same transaction as the read."""
     started_at = time.monotonic()
@@ -200,6 +201,7 @@ def authorize_and_run_tool(
                 tool.authorization.permission,
                 context.entitlements,
                 entitlement=tool.authorization.entitlement,
+                decision_observer=decision_observer,
             )
             if not isinstance(authority, AuthorizationContext):
                 raise ToolAccessError("operation_not_available")
@@ -211,6 +213,8 @@ def authorize_and_run_tool(
                 outcome="allowed",
             )
             stage = "tool_execution"
+            if decision_observer is not None:
+                decision_observer("dispatch", "started")
             emit_execution_event(
                 run_id=run_id,
                 correlation_id=context.correlation_id,
@@ -219,6 +223,8 @@ def authorize_and_run_tool(
             )
             result = tool.handler(connection, authority, arguments)
             validated = tool.validate_result(result)
+            if decision_observer is not None:
+                decision_observer("dispatch", "completed")
             emit_execution_event(
                 run_id=run_id,
                 correlation_id=context.correlation_id,
@@ -250,4 +256,6 @@ def authorize_and_run_tool(
             error_code=type(error).__name__,
             duration_ms=max(0, int((time.monotonic() - started_at) * 1000)),
         )
+        if decision_observer is not None and stage == "tool_execution":
+            decision_observer("dispatch", "failed")
         raise ToolExecutionError(type(error).__name__) from error

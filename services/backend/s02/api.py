@@ -54,6 +54,7 @@ def authorize_execution(
     entitlements,
     *,
     entitlement="synthetic_records",
+    decision_observer=None,
 ):
     """Resolve authority twice so committed membership changes before execution deny the operation."""
 
@@ -65,19 +66,37 @@ def authorize_execution(
 
     authority = resolve_context(connection, actor, organization_id)
     if authority is None:
+        if decision_observer is not None:
+            decision_observer("role", "denied")
         return None
     if not role_allows(authority.role, permission):
+        if decision_observer is not None:
+            decision_observer("role", "denied")
         return False
+    if decision_observer is not None:
+        decision_observer("role", "allowed")
     if not has_entitlement():
+        if decision_observer is not None:
+            decision_observer("entitlement", "denied")
         return False
 
     authority = resolve_context(connection, actor, organization_id)
     if authority is None:
+        if decision_observer is not None:
+            decision_observer("role", "denied")
         return None
     if not role_allows(authority.role, permission):
+        if decision_observer is not None:
+            decision_observer("role", "denied")
         return False
+    if decision_observer is not None:
+        decision_observer("role", "allowed")
     if not has_entitlement():
+        if decision_observer is not None:
+            decision_observer("entitlement", "denied")
         return False
+    if decision_observer is not None:
+        decision_observer("entitlement", "allowed")
     return authority
 
 

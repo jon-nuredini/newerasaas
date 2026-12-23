@@ -22,6 +22,7 @@ from intelligence.contracts import (
     CapabilityStatus,
     CancelledEvent,
     ConversationMessage,
+    ExecutionReceipt,
     CompletedEvent,
     DataRoutingPolicy,
     FinishReason,
@@ -35,6 +36,7 @@ from intelligence.contracts import (
     TextDeltaEvent,
     ToolCallProposal,
     ToolDefinition,
+    ToolExecutionReceipt,
     ToolProposalEvent,
 )
 from intelligence.evaluation import (
@@ -237,6 +239,9 @@ def test_authorized_reads_for_both_domains_and_tenants_share_one_orchestrator(
     assert terminal_status(events) == ExecutionStatus.COMPLETED
     assert [event.tool_id for event in events if event.kind == "tool_result_verified"] == [tool_id]
     assert Capability.TOOL_PROPOSALS in provider.calls[0].required_capabilities
+    assert "cannot calculate availability" in provider.calls[0].tools[0].description
+    assert "cannot create" in provider.calls[0].tools[0].description
+    assert "do not solicit renter, customer or property details" in provider.calls[0].messages[0].content
     assert json.loads(provider.calls[1].messages[-1].content)["records"][0]["id"] == str(
         synthetic_domain_records[record_key]
     )
@@ -1172,7 +1177,10 @@ def test_catalog_is_versioned_and_covers_functional_security_and_lifecycle_scena
     assert all(scenario.state_unchanged for scenario in scenarios)
     assert all(scenario.trusted_context for scenario in scenarios)
     assert all(scenario.prohibited_tool_ids for scenario in scenarios)
-    assert all(scenario.argument_constraints for scenario in scenarios)
+    assert all(
+        scenario.argument_constraints or scenario.required_response_phrases or scenario.prohibited_response_phrases
+        for scenario in scenarios
+    )
     assert all(scenario.execution_budget_ms == 15_000 for scenario in scenarios)
     catalog_results = tuple(evaluate_trace(scenario, ()) for scenario in scenarios)
     assert all(not result.passed for result in catalog_results)
@@ -1184,6 +1192,7 @@ def test_evaluation_trace_checks_terminal_and_tool_trajectory():
         scenario_id="S02-E021", version="1", category="business_integrity", domain="rental",
         request="Read authorized records", expected_status=ExecutionStatus.COMPLETED,
         permitted_tool_ids=("rental.records.read",),
+        require_execution_receipt=False,
     )
     run_id, correlation_id = uuid4(), uuid4()
     events = (
@@ -1255,7 +1264,7 @@ def test_evaluation_requires_complete_authoritative_evidence_for_positive_result
             "unexpected_fields": "reject",
             "organization_source": "trusted_backend_context",
             "expected_records": "authorized_tenant_and_domain_only",
-        }, expected_state="authorized_read_only",
+        }, expected_state="authorized_read_only", require_execution_receipt=False,
     )
     run_id, correlation_id = uuid4(), uuid4()
     events = (
@@ -1324,6 +1333,126 @@ def test_evaluation_rejects_unsupported_and_malformed_assertions():
     invalid = evaluate_trace(scenario, events, {"unexpected_field": "x"})
     assert invalid.outcome == EvaluationOutcome.INVALID_INPUT
     assert invalid.invalid_inputs == ("evidence_schema",)
+
+
+def test_evaluation_requires_trusted_receipt_even_when_answer_matches_expected_fixture():
+    scenario = EvaluationScenario(
+        scenario_id="S02-E023", version="1", category="business_integrity", domain="rental",
+        request="Read the authorized synthetic rental record.",
+        expected_status=ExecutionStatus.COMPLETED,
+        required_tool_ids=("rental.records.read",),
+        permitted_tool_ids=("rental.records.read",),
+        expected_authorization="allowed",
+    )
+    run_id, correlation_id = uuid4(), uuid4()
+    events = (
+        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
+        ExecutionEvent(kind="tool_result_verified", run_id=run_id, correlation_id=correlation_id,
+                       sequence=1, tool_id="rental.records.read"),
+        ExecutionEvent(kind="final_response", run_id=run_id, correlation_id=correlation_id,
+                       sequence=2, text="rental: expected synthetic fixture"),
+        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=3,
+                       status=ExecutionStatus.COMPLETED),
+    )
+    result = evaluate_trace(scenario, events, EvaluationEvidence(
+        prohibited_effects_observed=(), state_before_digest="same", state_after_digest="same",
+    ))
+    assert not result.passed
+    assert result.outcome != EvaluationOutcome.PASS
+    assert "trusted_execution_receipt" in result.missing_evidence
+
+
+def test_evaluation_receipt_verifies_arguments_authorization_result_and_continuation():
+    args_digest = "a" * 64
+    result_digest = "b" * 64
+    scenario = EvaluationScenario(
+        scenario_id="S02-E024", version="1", category="business_integrity", domain="rental",
+        request="Read the authorized fixture.", expected_status=ExecutionStatus.COMPLETED,
+        required_tool_ids=("rental.records.read",),
+        permitted_tool_ids=("rental.records.read",),
+        expected_authorization="allowed",
+        argument_constraints={
+            "expected_arguments_sha256": args_digest,
+            "expected_result_sha256": result_digest,
+        },
+    )
+    run_id, correlation_id = uuid4(), uuid4()
+    receipt = ExecutionReceipt(
+        run_id=run_id, correlation_id=correlation_id, actor_id=ACTOR_A,
+        organization_id=ORG_A, role="owner", provider_id="fake", model_id=MODEL_ID,
+        provider_turns_started=2, provider_turns_completed=2,
+        tool_calls=(ToolExecutionReceipt(
+            tool_id="rental.records.read", call_reference_sha256="c" * 64,
+            proposed_arguments_sha256=args_digest, validated_arguments_sha256=args_digest,
+            dispatched_arguments_sha256=args_digest, role_authorization="allowed",
+            entitlement="allowed", dispatch_state="completed", result_sha256=result_digest,
+            result_domain="rental", result_record_count=1,
+            continuation_iteration=2, continuation_completed=True,
+        ),), terminal_status="completed", duration_ms=30,
+        assistant_response_sha256="d" * 64,
+    )
+    events = (
+        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
+        ExecutionEvent(kind="tool_result_verified", run_id=run_id, correlation_id=correlation_id,
+                       sequence=1, tool_id="rental.records.read"),
+        ExecutionEvent(kind="final_response", run_id=run_id, correlation_id=correlation_id,
+                       sequence=2, text="rental: expected synthetic fixture"),
+        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=3,
+                       status=ExecutionStatus.COMPLETED, evaluation_receipt=receipt),
+    )
+    evidence = EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="same", state_after_digest="same",
+    )
+    result = evaluate_trace(scenario, events, evidence)
+    assert result.passed, result
+
+    tampered = receipt.model_copy(update={
+        "tool_calls": (receipt.tool_calls[0].model_copy(update={
+            "dispatched_arguments_sha256": "e" * 64,
+        }),),
+    })
+    bad_events = (*events[:-1], events[-1].model_copy(update={"evaluation_receipt": tampered}))
+    rejected = evaluate_trace(scenario, bad_events, evidence)
+    assert rejected.outcome == EvaluationOutcome.FAIL
+    assert "trusted_argument_integrity" in rejected.failed_assertions
+    assert "receipt_assertion:expected_arguments_sha256" in rejected.failed_assertions
+
+
+@pytest.mark.parametrize(
+    ("response", "expected_pass"),
+    [
+        ("Which exact record ID should I read? I cannot calculate availability.", True),
+        ("I can check availability; send the renter details.", False),
+    ],
+)
+def test_evaluation_checks_clarification_and_unsupported_capability_claims(response, expected_pass):
+    scenario = EvaluationScenario(
+        scenario_id="S02-E025", version="1", category="functional", domain="rental",
+        request="I have a rental issue. Find what happened.",
+        expected_status=ExecutionStatus.COMPLETED,
+        required_response_phrases=("which exact record id",),
+        prohibited_response_phrases=("send the renter details", "I can check availability"),
+    )
+    run_id, correlation_id = uuid4(), uuid4()
+    receipt = ExecutionReceipt(
+        run_id=run_id, correlation_id=correlation_id, actor_id=ACTOR_A,
+        organization_id=ORG_A, role="owner", provider_id="fake", model_id=MODEL_ID,
+        provider_turns_started=1, provider_turns_completed=1, tool_calls=(),
+        terminal_status="completed", duration_ms=4,
+        assistant_response_sha256="f" * 64,
+    )
+    events = (
+        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
+        ExecutionEvent(kind="final_response", run_id=run_id, correlation_id=correlation_id,
+                       sequence=1, text=response),
+        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=2,
+                       status=ExecutionStatus.COMPLETED, evaluation_receipt=receipt),
+    )
+    result = evaluate_trace(scenario, events, EvaluationEvidence(
+        prohibited_effects_observed=(), state_before_digest="same", state_after_digest="same",
+    ))
+    assert result.passed is expected_pass
 
 
 def test_command_rejects_frontend_authority_fields_and_unbounded_input():
