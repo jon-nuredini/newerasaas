@@ -112,3 +112,5 @@ Implementation commit `f78b1bd009180f288cd2f55355f28c4e30a985b9` contains the sc
 6. Verify deterministic tests did not change the active development ledger; do not inspect the configured credential or make provider requests.
 
 REV-01 and REV-02 are **implemented, pending independent verification**. Historical attribution remains **UNRESOLVED** and live evaluation remains blocked. Do not mark findings VERIFIED CLOSED, authorize a live retest, accept S03, or begin S04 based on this implementation-session evidence.
+
+The source commit is `f78b1bd009180f288cd2f55355f28c4e30a985b9`; documentation handoff `63e61f54f103aee25a281280696271cebd7700a3` was published and passed exact-revision CI run `51395778887` on Windows, Linux, and restricted PostgreSQL. Verify the current final handoff and its own exact-revision CI before review.

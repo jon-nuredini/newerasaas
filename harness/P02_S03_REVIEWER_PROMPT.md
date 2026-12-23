@@ -57,6 +57,8 @@ The founder reports a separate GOV-001 **REQUIRE CHANGES** disposition for candi
 
 The remediation source commit is `f78b1bd009180f288cd2f55355f28c4e30a985b9`. Before review, verify the exact current handoff revision and that the implementation tree matches this source commit, with only scoped documentation descendants. Review actual source, not only reports. Reviewer identity and session provenance for the triggering review were not supplied in this handoff; establish and disclose your own provenance and participation.
 
+The documentation handoff `63e61f54f103aee25a281280696271cebd7700a3` passed exact-revision GitHub Actions run `51395778887` across Windows checks, restricted PostgreSQL security, and Linux desktop. The final documentation follow-up records that evidence; verify the exact branch head and its CI before relying on it.
+
 ### Required checks
 
 - Challenge function-item lifecycle consistency across item identity, call ID, function name, fragmented/final arguments and completion status. Verify conflicting metadata, duplicate additions, malformed/incomplete/failed/cancelled responses cannot produce a tool proposal or continuation. Verify sparse metadata, valid fragmented arguments and the single-proposal/successful-completion gate.
