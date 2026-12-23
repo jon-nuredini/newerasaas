@@ -69,3 +69,23 @@ The documentation handoff `63e61f54f103aee25a281280696271cebd7700a3` passed exac
 - Reuse unchanged P01/S01/S02 review evidence proportionately. The implementation-session full backend suite passed 180 tests against restricted PostgreSQL 17.12; reproduce focused checks and inspect exact-revision CI for the final handoff. These tests do not establish live-model behavior.
 
 For each finding, state severity, source location, concrete mechanism, reproducibility, impact, minimum correction and blocking status. Keep REV-01 and REV-02 pending until independently verified. Keep historical request attribution separate from prospective accounting integrity. Return an explicit GOV-001 verdict. Do not make S03 acceptance or live-evaluation authorization decisions.
+
+## Focused follow-up - trusted evaluation evidence and capability grounding
+
+Review the exact current published `codex/p02-intelligence` tip and its exact-revision CI before testing. Independently determine actual hashes and ancestry. This follow-up targets changed execution-receipt, scenario-evaluation, registry-description, and cancellation-evaluation boundaries. Do not repeat complete P01 or S02 acceptance unless concrete regression evidence requires it.
+
+This focused follow-up supersedes earlier prompt instructions that treated REV-01/REV-02 as pending. Their previously reported VERIFIED CLOSED dispositions and prior technical APPROVE remain in force unless this review finds a concrete regression.
+
+Establish reviewer independence and disclose model/session provenance and any prior implementation participation. If you participated in this remediation, report review unavailable rather than independent.
+
+Inspect the implementation and tests directly. Verify the development-only receipt is built from authoritative execution state and carries bounded correlated evidence for identity, organization, provider/model, tool proposal, validated and dispatched arguments, role and entitlement, actual dispatch, result, continuation, and terminal outcome. Confirm evaluation cannot PASS on matching natural-language output alone, or on missing, invalid, contradictory, mismatched, or incomplete mandatory evidence. Inspect whether receipt state could be fabricated from model events, whether it leaks sensitive values, and whether business-state invariants still require trusted snapshots. Verify the development-only opt-in path is excluded from production artifacts.
+
+Challenge registry-derived capability instructions and tool descriptions. Verify only current-org exact-ID or bounded-list rental/agency reads are represented and unsupported attribute search, availability, and mutation/reservation operations are excluded. Test clarification and unsupported-capability assertions. Phrase assertions are deterministic checks, not proof of live semantic compliance; preserve historical B05/B06 quality failures.
+
+Review cancellation semantics: local stream cancellation, no subsequent tool dispatch, local cleanup, native composer recovery, remote provider termination, provider-reported usage, and possible charges are distinct facts. B10 remains `uncertain` after dispatch. Do not relabel it completed, refunded, uncharged, or remotely terminated. Do not change the live evaluation stop rule.
+
+Accounting reconciliation to verify: 24 total reservations, 39,267 input-byte proxy units, 28,800 output tokens, `$0.15905025` reserved estimate, and 8,557/1,008 provider-reported input/output tokens. Seven pre-batch reservations are five legacy-unattributed aggregate requests plus the two completed M02.1 request rows. The two unexplained historical attempts remain inside the legacy aggregate. Nineteen prospective rows are 18 completed and one uncertain. Do not fabricate historical rows or alter the ledger.
+
+The implementation session reports 67 focused and 185 full backend tests passed against disposable PostgreSQL 17.12. Reproduce relevant tests independently and inspect exact-revision hosted CI. No provider execution is authorized. Do not treat implementation-session tests or deterministic adapter behavior as independent or live-model evidence. Return a focused GOV-001 verdict and findings with severity, affected source, reproduction, impact, required correction, and blocking status. Preserve M02.1 separately and do not mark S03 accepted.
+
+Implementation source revision to inspect: `734c821c1355bd90a9d9c0999510318810c10f9d`, based on `194d2929af4e0cfe86740cac59414511176ae6d4`. Verify the final published handoff revision and exact-revision CI against the current branch tip before beginning.
