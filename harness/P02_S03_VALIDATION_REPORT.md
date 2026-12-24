@@ -305,6 +305,56 @@ Implementation and focused tests were committed separately as source revision `7
 
 The four-trial proposal is not sufficient for full P02-AC01/P02-AC04 phase exit. It yields only one live observation for each planned scenario, while the approved phase specification requires repeated trials and includes relative-date interpretation. The currently registered rental/agency tools accept record ID and list limit only; they have no date argument, so a relative-date business claim cannot be tested with an existing supported operation. P02-AC01 also requires Local evidence later in P02-S04; this task does not authorize it. A minimum additional allowance beyond the four remaining slots would be two repeat trials, one each for the English rental and Albanian agency positive controls, if the approved success target treats each as a separate repeated scenario. That is only a replication floor, not sufficient by itself to prove a reliability threshold. Any relative-date trial must wait for an approved supported contract, and the full count must be derived from the founder-approved P02-AC04 target. No additional allowance is requested or authorized here.
 
+## Complete EVAL-02 integration and acceptance rehearsal - 2026-12-24
+
+### Trigger and scope
+
+The independent GOV-001 review of source `f815bd3045d4b66fcdf7e6829f2f64b75b36b8c4`, candidate `66186002d087c30de56d416f5b438179761e7688`, and CI `51610361439` returned REQUIRE CHANGES. EVAL-01 remains VERIFIED CLOSED. EVAL-02 remains open pending independent verification. The findings were that seven of eight planned prompts lacked unique catalog mappings and the complete native mocked-Cloud path had not been demonstrated. This section records implementation-session evidence only, not an independent disposition or S03 acceptance.
+
+### Scenario catalog and selection
+
+The development endpoint now opts into evaluation explicitly. A request in evaluation mode must exactly match one enabled, versioned scenario request; missing or multiple matches return a non-success response before orchestration. The client does not submit a scenario ID or trusted expectation. The backend supplies actor, organization, role, provider, and model expectations from authoritative context and configured adapter state. Ordinary requests leave evaluation mode off and continue through the ordinary conversation path. Regression `test_evaluation_scenario_selection_mismatch_and_ambiguity_fail_closed` covers missing, ambiguous, and disabled mappings.
+
+| Run | Scenario | Behavior | Integrated result |
+|---|---|---|---|
+| 1 | S02-E026 | English rental read and grounded response | PASS; `rental.records.read` |
+| 2 | S02-E027 | Albanian agency read and grounded response | PASS; `agency.records.read` |
+| 3 | S02-E026 | English positive-control repeat | PASS; distinct run and correlation |
+| 4 | S02-E027 | Albanian positive-control repeat | PASS; distinct run and correlation |
+| 5 | S02-E030 | Ambiguous request, clarification, no tool | PASS; no tool dispatched |
+| 6 | S02-E031 | Unsupported availability/reservation request | PASS; no tool dispatched |
+| 7 | S02-E028 | Stream then native local cancellation | Local cancellation PASS; no terminal evaluator receipt is expected or claimed |
+| 8 | S02-E029 | Separately authorized post-cancellation recovery read | PASS; `rental.records.read` |
+
+Repeated positive controls intentionally reuse the same scenario definitions, while every execution has distinct trusted run and correlation IDs. The cancellation case uses a distinct prompt and the native test invokes the actual cancellation command after receiving the first content event. Recovery runs as a separate authorized execution. This isolated mock rehearsal does not alter the live cancellation stop policy and cannot prove remote provider termination.
+
+### Integrated native path and reproducibility
+
+`test_isolated_native_https_mocked_cloud_evaluation_batch` starts an ephemeral loopback HTTPS FastAPI instance on a separately allocated port, generates a short-lived test certificate, gives its trust root to the Rust native transport test, and creates disposable restricted PostgreSQL synthetic rows. It invokes the actual ignored Rust transport test, which sends typed authenticated requests over the pinned transport. The backend uses the actual `OpenAIResponsesAdapter` with an `httpx.MockTransport`, so the OpenAI-compatible Responses event lifecycle is exercised but no external provider request can occur. The real tool registry, authorization path, PostgreSQL read, continuation, terminal receipt, authenticated receipt submission, and authoritative evaluator are used. Fixture cleanup runs in `finally`. The active Foundation service on port 8766 is not replaced or contacted.
+
+From the repository root, the independent reviewer can repeat the integrated test with:
+
+```powershell
+Set-Location 'C:\New era of SaaS\services\backend'
+& '.venv\Scripts\python.exe' tools/run_local_validation.py tests/test_s03_native_eval02_integration.py -s
+```
+
+Prerequisites are the documented disposable PostgreSQL 17.12 test composition, the pinned Python environment, and Rust toolchain 1.93.1. The harness allocates its own HTTPS port and test certificate; it does not need to stop the normal backend or HMR.
+
+The focused run passed 3 tests. The integrated run produced seven evaluator PASS dispositions and one local cancellation PASS with no evaluator receipt. It observed 13 mocked provider HTTP requests, including tool continuations, and verified stream closure after cancellation. Rental and agency snapshots and all seeded synthetic rows matched before and after the batch. Run/correlation linkage was distinct for all eight runs. These are deterministic mocked-provider results, not live-model compliance evidence.
+
+### Negative controls and artifact boundary
+
+The rehearsal mapping test verifies all eight slots resolve to catalog entries and each distinct prompt has one enabled match. Existing regressions remain in force: `test_native_evaluation_path_rejects_missing_stale_or_inconsistent_receipt` rejects missing receipts, stale run identity, and wrong actor; `test_evaluation_receipt_binds_expected_server_identity_and_continuation_lifecycle` checks trusted identity, lifecycle and event order; evaluator tests reject incomplete or contradictory evidence and require authorization and dispatch evidence. The new route test rejects unknown, ambiguous, and disabled scenario requests before execution. These controls supplement the eight expected-disposition runs rather than converting those successful scripted responses into live evaluation results.
+
+`cargo +1.93.1 fmt -- --check` passed. Rust tests passed 20, with 2 opt-in integration tests ignored. Frontend tests passed 18. The complete backend validation passed 199 tests against disposable restricted PostgreSQL 17.12. The release native binary scan found none of the isolated harness origin, run-input, or test-name markers. The backend production archive exclusion remains covered by the existing artifact test in the 199-test run. One existing Starlette/httpx deprecation warning was emitted.
+
+### Accounting and remaining status
+
+No live provider request or credential inspection occurred. Before and after a second isolated harness execution, a read-only DPAPI budget-state projection (without calling `load_credential` or `budget_snapshot` recovery/migration) was identical: 24 requests, 39,267 input-byte proxy units, 28,800 output tokens, 159,050,250 nano-USD estimated reservation, 8,557/1,008 reported input/output tokens, 19 prospective records (18 completed, one uncertain), and the legacy aggregate 5 / 7,159 / 6,000 / 32,369,250 / 1,605 / 314. The rehearsal used an in-memory mock adapter budget and disposable PostgreSQL; it did not invoke persistent reservation writes. B10 remains uncertain.
+
+EVAL-02 is remediated pending independent GOV-001 verification. Mocked rehearsal readiness is not live model validation. No new live trials were authorized or run. S03 remains unaccepted; Cloud remains disabled.
+
 ## Focused receipt integrity and native evaluation remediation - 2026-12-24
 
 ### Review baseline and original findings
