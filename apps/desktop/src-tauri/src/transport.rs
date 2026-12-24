@@ -376,7 +376,10 @@ impl Transport {
             };
             let Some(chunk) = next_chunk.map_err(|_| ApiFailure::new("request_failed"))? else {
                 if !buffer.is_empty() {
-                    process_sse_line(app, request_id, &buffer, &mut stream_state)?;
+                    if let Some(mut event) = parse_sse_line(&buffer)? {
+                        self.attach_native_evaluation(&mut event).await;
+                        process_sse_event(app, request_id, event, &mut stream_state)?;
+                    }
                 }
                 if !stream_state.terminal && !cancelled.load(Ordering::Acquire) {
                     return Err(ApiFailure::new("request_failed"));
@@ -386,7 +389,10 @@ impl Transport {
             for byte in chunk {
                 if byte == b'\n' {
                     let line = buffer.strip_suffix(b"\r").unwrap_or(&buffer).to_vec();
-                    process_sse_line(app, request_id, &line, &mut stream_state)?;
+                    if let Some(mut event) = parse_sse_line(&line)? {
+                        self.attach_native_evaluation(&mut event).await;
+                        process_sse_event(app, request_id, event, &mut stream_state)?;
+                    }
                     buffer.clear();
                 } else {
                     buffer.push(byte);
@@ -405,6 +411,77 @@ impl Transport {
         };
         cancelled.store(true, Ordering::Release);
         Ok(())
+    }
+
+    async fn attach_native_evaluation(&self, event: &mut Value) {
+        if event.get("kind").and_then(Value::as_str) != Some("terminal") {
+            return;
+        }
+        if event.get("evaluation_pending").and_then(Value::as_bool) == Some(true) {
+            let result = self.evaluate_native_receipt(event).await;
+            event["evaluation_pending"] = Value::Bool(false);
+            match result {
+                Ok(result) => {
+                    event["evaluation_outcome"] = Value::String(result.outcome);
+                    event["evaluation_passed"] = Value::Bool(result.passed);
+                    event["evaluation_failed_assertions"] =
+                        serde_json::to_value(result.failed_assertions)
+                            .unwrap_or_else(|_| Value::Array(Vec::new()));
+                    event["evaluation_missing_evidence"] =
+                        serde_json::to_value(result.missing_evidence)
+                            .unwrap_or_else(|_| Value::Array(Vec::new()));
+                }
+                Err(_) => {
+                    event["evaluation_outcome"] = Value::String("missing_evidence".to_owned());
+                    event["evaluation_passed"] = Value::Bool(false);
+                    event["evaluation_missing_evidence"] =
+                        serde_json::json!(["native_receipt_collection_or_evaluation_unavailable"]);
+                }
+            }
+        }
+        strip_evaluation_receipt(event);
+    }
+
+    async fn evaluate_native_receipt(
+        &self,
+        event: &Value,
+    ) -> Result<NativeEvaluationResponse, ApiFailure> {
+        let run_id = event
+            .get("run_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiFailure::new("request_failed"))?;
+        let correlation_id = event
+            .get("correlation_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiFailure::new("request_failed"))?;
+        let receipt = event
+            .get("evaluation_receipt")
+            .filter(|value| !value.is_null())
+            .ok_or_else(|| ApiFailure::new("request_failed"))?;
+        let token = self.token().await?;
+        let response = self
+            .client()?
+            .post(endpoint("/__development/intelligence/evaluate"))
+            .bearer_auth(token)
+            .json(&NativeEvaluationRequest {
+                run_id,
+                correlation_id,
+                receipt,
+            })
+            .timeout(INTELLIGENCE_DEADLINE)
+            .send()
+            .await
+            .map_err(|_| ApiFailure::new("request_failed"))?;
+        if !response.status().is_success() {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        decode(response).await
+    }
+}
+
+fn strip_evaluation_receipt(event: &mut Value) {
+    if let Some(fields) = event.as_object_mut() {
+        fields.remove("evaluation_receipt");
     }
 }
 
@@ -487,25 +564,29 @@ impl NativeEventState {
     }
 }
 
-fn process_sse_line(
-    app: &AppHandle,
-    request_id: &str,
-    line: &[u8],
-    state: &mut NativeEventState,
-) -> Result<(), ApiFailure> {
+fn parse_sse_line(line: &[u8]) -> Result<Option<Value>, ApiFailure> {
     if line.is_empty() || line.starts_with(b":") || !line.starts_with(b"data:") {
-        return Ok(());
+        return Ok(None);
     }
     let raw = std::str::from_utf8(line.get(5..).unwrap_or_default())
         .map_err(|_| ApiFailure::new("request_failed"))?
         .trim_start();
     if raw.is_empty() || raw == "[DONE]" {
-        return Ok(());
+        return Ok(None);
     }
+    let event: Value = serde_json::from_str(raw).map_err(|_| ApiFailure::new("request_failed"))?;
+    Ok(Some(event))
+}
+
+fn process_sse_event(
+    app: &AppHandle,
+    request_id: &str,
+    event: Value,
+    state: &mut NativeEventState,
+) -> Result<(), ApiFailure> {
     if state.event_count >= MAX_INTELLIGENCE_EVENTS {
         return Err(ApiFailure::new("request_failed"));
     }
-    let event: Value = serde_json::from_str(raw).map_err(|_| ApiFailure::new("request_failed"))?;
     state.validate(&event)?;
     app.emit(
         "intelligence://event",
@@ -805,6 +886,21 @@ struct IntelligenceTurnRequest<'a> {
     user_message: String,
 }
 
+#[derive(Serialize)]
+struct NativeEvaluationRequest<'a> {
+    run_id: &'a str,
+    correlation_id: &'a str,
+    receipt: &'a Value,
+}
+
+#[derive(Deserialize)]
+struct NativeEvaluationResponse {
+    outcome: String,
+    passed: bool,
+    failed_assertions: Vec<String>,
+    missing_evidence: Vec<String>,
+}
+
 #[derive(Clone, Serialize)]
 struct IntelligenceEvent<'a> {
     request_id: &'a str,
@@ -843,6 +939,25 @@ pub async fn cancel_intelligence_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_terminal_receipt_is_not_forwarded_to_frontend() {
+        let mut event = serde_json::json!({
+            "kind": "terminal",
+            "evaluation_scenario_id": "S02-E025",
+            "evaluation_outcome": "pass",
+            "evaluation_receipt": {
+                "actor_id": "synthetic-actor",
+                "proposed_arguments_sha256": "sensitive-test-digest",
+            },
+        });
+
+        strip_evaluation_receipt(&mut event);
+
+        assert!(event.get("evaluation_receipt").is_none());
+        assert_eq!(event["evaluation_scenario_id"], "S02-E025");
+        assert_eq!(event["evaluation_outcome"], "pass");
+    }
 
     #[test]
     fn normalized_stream_requires_trusted_order_and_one_terminal_event() {

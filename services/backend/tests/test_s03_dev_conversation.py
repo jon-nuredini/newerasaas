@@ -34,7 +34,10 @@ from s04.dev_app import create_s04_demo_app
 from s04.dev_cloud_security import CloudRequestBudget
 from intelligence.openai_responses import OpenAIResponsesAdapter
 from intelligence.observability import emit_execution_event
-from intelligence.evaluation import EvaluationEvidence, EvaluationOutcome, EvaluationScenario, evaluate_trace
+from intelligence.evaluation import (
+    EvaluationEvidence, EvaluationOutcome, EvaluationScenario,
+    TrustedEvaluationContext, evaluate_trace,
+)
 from intelligence.orchestrator import ExecutionEvent, ExecutionStatus
 from tools.s04_dev_server import (
     _BestEffortQueueHandler,
@@ -245,6 +248,10 @@ def test_s03_read_proposal_uses_restricted_authorized_tool_and_preserves_state(d
         state_after_digest=digest_state(after),
         organization_context_trusted=True,
         observed_record_scopes=((str(ORGANIZATION_A), "rental"),),
+    ), trusted_context=TrustedEvaluationContext(
+        run_id=receipt["run_id"], correlation_id=receipt["correlation_id"],
+        actor_id=DEMO_ACTOR, organization_id=ORGANIZATION_A,
+        provider_id="fake", model_id="fake-s03-test",
     ))
     assert result.outcome == EvaluationOutcome.PASS, result
 
@@ -433,6 +440,141 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
     assert "synthetic vehicle inspection" not in caplog.text
     assert "Summarize the authorized synthetic rental record." not in caplog.text
     assert "synthetic-test-credential" not in caplog.text
+
+
+def test_deterministic_development_conversation_evaluates_the_actual_tool_receipt(
+    database, engine, monkeypatch
+):
+    from s04.dev_intelligence_simulator import DeterministicConversationSimulation
+
+    seed_demo_tenants(database)
+    monkeypatch.setenv("S03_DETERMINISTIC_PROVIDER", "1")
+    app = create_s04_demo_app(
+        engine, SIGNING_KEY, BOOTSTRAP_SECRET,
+        cloud_adapter_override=DeterministicConversationSimulation(),
+    )
+    with database.connect_admin() as connection:
+        before = connection.execute(
+            "SELECT id, organization_id, value FROM s02.synthetic_records ORDER BY id"
+        ).fetchall()
+    with TestClient(app) as client:
+        headers = _session_headers(client)
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "Read the authorized synthetic rental records for this organization."},
+            headers=headers,
+        )
+    frames = [
+        json.loads(line[6:])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    terminal = frames[-1]
+    receipt = terminal["evaluation_receipt"]
+    assert any(frame["kind"] == "tool_result_verified" for frame in frames)
+    assert any("authorized synthetic rental record" in (frame.get("text") or "") for frame in frames)
+    assert receipt["tool_calls"][0]["tool_id"] == "rental.records.read"
+    assert receipt["tool_calls"][0]["role_authorization"] == "allowed"
+    assert receipt["tool_calls"][0]["entitlement"] == "allowed"
+    assert terminal["evaluation_scenario_id"] == "S02-E025"
+    assert terminal["evaluation_pending"] is True
+    with TestClient(app) as client:
+        evaluated = client.post(
+            "/__development/intelligence/evaluate",
+            json={
+                "run_id": terminal["run_id"],
+                "correlation_id": terminal["correlation_id"],
+                "receipt": receipt,
+            },
+            headers=headers,
+        )
+        duplicate = client.post(
+            "/__development/intelligence/evaluate",
+            json={
+                "run_id": terminal["run_id"],
+                "correlation_id": terminal["correlation_id"],
+                "receipt": receipt,
+            },
+            headers=headers,
+        )
+    assert evaluated.status_code == 200, evaluated.text
+    assert evaluated.json()["passed"] is True, evaluated.json()
+    assert evaluated.json()["scenario_id"] == "S02-E025"
+    assert duplicate.status_code == 404
+    assert terminal["evaluation_outcome"] == "pending"
+    with database.connect_admin() as connection:
+        after = connection.execute(
+            "SELECT id, organization_id, value FROM s02.synthetic_records ORDER BY id"
+        ).fetchall()
+    assert after == before
+
+
+@pytest.mark.parametrize("tamper", ["missing", "stale_run", "wrong_actor"])
+def test_native_evaluation_path_rejects_missing_stale_or_inconsistent_receipt(
+    database, engine, monkeypatch, tamper
+):
+    from s04.dev_intelligence_simulator import DeterministicConversationSimulation
+
+    seed_demo_tenants(database)
+    monkeypatch.setenv("S03_DETERMINISTIC_PROVIDER", "1")
+    app = create_s04_demo_app(
+        engine, SIGNING_KEY, BOOTSTRAP_SECRET,
+        cloud_adapter_override=DeterministicConversationSimulation(),
+    )
+    orchestrator = app.state.s03_orchestrator
+    original_execute = orchestrator.execute
+
+    async def tampered_execute(command, context, cancellation):
+        async for event in original_execute(command, context, cancellation):
+            if event.kind == "terminal" and event.evaluation_receipt is not None:
+                if tamper == "missing":
+                    event = event.model_copy(update={"evaluation_receipt": None})
+                elif tamper == "stale_run":
+                    event = event.model_copy(update={
+                        "evaluation_receipt": event.evaluation_receipt.model_copy(
+                            update={"run_id": uuid4()}
+                        ),
+                    })
+                else:
+                    event = event.model_copy(update={
+                        "evaluation_receipt": event.evaluation_receipt.model_copy(
+                            update={"actor_id": uuid4()}
+                        ),
+                    })
+            yield event
+
+    orchestrator.execute = tampered_execute
+    with TestClient(app) as client:
+        headers = _session_headers(client)
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "Read the authorized synthetic rental records for this organization."},
+            headers=headers,
+        )
+    terminal = next(
+        json.loads(line[6:]) for line in response.text.splitlines()
+        if line.startswith("data: ") and '"kind":"terminal"' in line
+    )
+    if tamper == "missing":
+        assert terminal["evaluation_pending"] is False
+        assert terminal["evaluation_passed"] is False
+        assert terminal["evaluation_outcome"] == "missing_evidence"
+    else:
+        assert terminal["evaluation_pending"] is True
+        with TestClient(app) as client:
+            rejected = client.post(
+                "/__development/intelligence/evaluate",
+                json={
+                    "run_id": terminal["run_id"],
+                    "correlation_id": terminal["correlation_id"],
+                    "receipt": terminal["evaluation_receipt"],
+                },
+                headers=headers,
+            )
+        assert rejected.status_code == 200
+        assert rejected.json()["passed"] is False
+        if tamper == "wrong_actor":
+            assert "trusted_expected_identity" in rejected.json()["failed_assertions"]
 
 
 def test_development_execution_diagnostics_reach_stderr_without_sensitive_values(monkeypatch):

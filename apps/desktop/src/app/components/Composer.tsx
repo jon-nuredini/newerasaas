@@ -88,6 +88,11 @@ export function Composer({
         appendDelta(event.text);
       } else if (event.kind === 'terminal') {
         finishRequest();
+        if (event.evaluation_scenario_id) {
+          onNotice(event.evaluation_passed === true
+            ? `Development evaluation ${event.evaluation_scenario_id}: PASS.`
+            : `Development evaluation ${event.evaluation_scenario_id}: ${event.evaluation_outcome ?? 'BLOCKED'}.`);
+        }
         if (event.status && event.status !== 'completed' && event.status !== 'cancelled') {
           onNotice(event.correlation_id
             ? `The response could not be completed. Reference ${event.correlation_id.slice(0, 8)}.`

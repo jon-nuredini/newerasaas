@@ -77,6 +77,34 @@ describe('S03 conversation composer', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy());
   });
 
+  it('shows the backend evaluation disposition attached by native receipt collection', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'start_intelligence_turn') return Promise.resolve('00000000-0000-0000-0000-000000000011');
+      return Promise.resolve();
+    });
+    const onNotice = vi.fn();
+    render(<Composer organizationId="00000000-0000-0000-0000-000000004201" onNotice={onNotice} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enable Cloud requests' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'Read the authorized synthetic rental records for this organization.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('start_intelligence_turn', {
+      organizationId: '00000000-0000-0000-0000-000000004201',
+      userMessage: 'Read the authorized synthetic rental records for this organization.',
+    }));
+    emit('intelligence://event', {
+      request_id: '00000000-0000-0000-0000-000000000011',
+      event: {
+        kind: 'terminal', status: 'completed', sequence: 0,
+        run_id: '00000000-0000-0000-0000-000000000012',
+        correlation_id: '00000000-0000-0000-0000-000000000013',
+        evaluation_scenario_id: 'S02-E025', evaluation_outcome: 'pass', evaluation_passed: true,
+      },
+    });
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith('Development evaluation S02-E025: PASS.'));
+  });
+
   it('does not send conversation content from a production frontend build', async () => {
     vi.stubEnv('DEV', false);
     const onNotice = vi.fn();

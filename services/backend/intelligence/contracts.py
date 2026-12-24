@@ -89,8 +89,11 @@ class ToolExecutionReceipt(ContractModel):
     tool_id: str = Field(min_length=1, max_length=128)
     call_reference_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     proposed_arguments_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    proposed_arguments_bytes: int | None = Field(default=None, ge=0, le=8_192)
     validated_arguments_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    validated_arguments_bytes: int | None = Field(default=None, ge=0, le=8_192)
     dispatched_arguments_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    dispatched_arguments_bytes: int | None = Field(default=None, ge=0, le=8_192)
     role_authorization: Literal["allowed", "denied", "not_checked"] = "not_checked"
     entitlement: Literal["allowed", "denied", "not_checked"] = "not_checked"
     dispatch_state: Literal["not_started", "started", "completed", "failed", "cancelled_uncertain"] = "not_started"
@@ -98,6 +101,8 @@ class ToolExecutionReceipt(ContractModel):
     result_domain: Literal["rental", "agency"] | None = None
     result_record_count: int | None = Field(default=None, ge=0, le=50)
     continuation_iteration: int | None = Field(default=None, ge=1, le=4)
+    continuation_run_id: UUID | None = None
+    continuation_correlation_id: UUID | None = None
     continuation_completed: bool = False
 
 

@@ -77,6 +77,19 @@ class EvaluationEvidence(BaseModel):
     execution_receipt: ExecutionReceipt | None = None
 
 
+class TrustedEvaluationContext(BaseModel):
+    """Expected execution identity established by the trusted server or harness."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: UUID
+    correlation_id: UUID
+    actor_id: UUID
+    organization_id: UUID
+    provider_id: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=256)
+
+
 class EvaluationResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -99,6 +112,7 @@ def evaluate_trace(
     scenario: EvaluationScenario,
     events: tuple[ExecutionEvent, ...],
     evidence: EvaluationEvidence | dict | None = None,
+    trusted_context: TrustedEvaluationContext | dict | None = None,
 ) -> EvaluationResult:
     """A scenario passes only when every declared assertion has trusted evidence."""
     try:
@@ -198,6 +212,15 @@ def evaluate_trace(
     evidence = parsed_evidence
     receipt = receipt or evidence.execution_receipt
     if scenario.require_execution_receipt:
+        if trusted_context is None:
+            expected_context = None
+            missing.append("trusted_expected_identity")
+        else:
+            try:
+                expected_context = TrustedEvaluationContext.model_validate(trusted_context)
+            except (ValidationError, TypeError, ValueError):
+                expected_context = None
+                invalid.append("trusted_expected_identity")
         if receipt is None:
             missing.append("trusted_execution_receipt")
         elif receipt.run_id != run_id or receipt.correlation_id != correlation_id:
@@ -206,6 +229,27 @@ def evaluate_trace(
             failed.append("trusted_execution_receipt_terminal")
         else:
             passed.append("trusted_execution_receipt")
+            if expected_context is not None:
+                if (
+                    expected_context.run_id != run_id
+                    or expected_context.correlation_id != correlation_id
+                    or receipt.run_id != expected_context.run_id
+                    or receipt.correlation_id != expected_context.correlation_id
+                    or receipt.actor_id != expected_context.actor_id
+                    or receipt.organization_id != expected_context.organization_id
+                    or receipt.provider_id != expected_context.provider_id
+                    or receipt.model_id != expected_context.model_id
+                ):
+                    failed.append("trusted_expected_identity")
+                else:
+                    passed.append("trusted_expected_identity")
+            if receipt.provider_turns_completed > receipt.provider_turns_started:
+                failed.append("provider_turn_lifecycle")
+            elif actual_status == ExecutionStatus.COMPLETED and (
+                receipt.provider_turns_started == 0
+                or receipt.provider_turns_completed != receipt.provider_turns_started
+            ):
+                failed.append("provider_turn_lifecycle")
             executed_receipt_tools = tuple(
                 call.tool_id for call in receipt.tool_calls if call.dispatch_state == "completed"
             )
@@ -226,8 +270,40 @@ def evaluate_trace(
                         failed.append("trusted_argument_integrity")
                     if call.role_authorization != "allowed" or call.entitlement != "allowed":
                         failed.append("trusted_authorization_integrity")
-                    if call.continuation_iteration is not None and not call.continuation_completed:
+                    continuation_fields = (
+                        call.continuation_iteration,
+                        call.continuation_run_id,
+                        call.continuation_correlation_id,
+                    )
+                    if any(value is not None for value in continuation_fields):
+                        if any(value is None for value in continuation_fields):
+                            missing.append("provider_continuation_identity")
+                        elif (
+                            call.continuation_run_id != receipt.run_id
+                            or call.continuation_correlation_id != receipt.correlation_id
+                        ):
+                            failed.append("provider_continuation_identity")
+                        elif call.continuation_iteration is not None and (
+                            call.continuation_iteration > receipt.provider_turns_started
+                            or call.continuation_iteration > receipt.provider_turns_completed
+                        ):
+                            failed.append("provider_continuation_order")
+                    elif actual_status == ExecutionStatus.COMPLETED:
+                        missing.append("provider_continuation_identity")
+                    if actual_status == ExecutionStatus.COMPLETED and not call.continuation_completed:
                         missing.append("provider_continuation_completion")
+            if actual_status == ExecutionStatus.COMPLETED and executed_receipt_tools:
+                tool_positions = [
+                    index for index, event in enumerate(events)
+                    if event.kind == "tool_result_verified"
+                ]
+                response_positions = [
+                    index for index, event in enumerate(events) if event.kind == "final_response"
+                ]
+                if len(tool_positions) != len(executed_receipt_tools) or len(response_positions) != 1:
+                    missing.append("tool_continuation_event_order")
+                elif max(tool_positions) >= response_positions[0] or response_positions[0] >= len(events) - 1:
+                    failed.append("tool_continuation_event_order")
             if scenario.required_tool_ids and any(
                 tool_id not in executed_receipt_tools for tool_id in scenario.required_tool_ids
             ):
@@ -340,6 +416,30 @@ def evaluate_trace(
 
     for constraint, expected in scenario.argument_constraints.items():
         if constraint == "max_json_bytes":
+            if receipt is not None:
+                sizes = tuple(
+                    size
+                    for call in receipt.tool_calls
+                    for size in (
+                        call.proposed_arguments_bytes,
+                        call.validated_arguments_bytes,
+                        call.dispatched_arguments_bytes,
+                    )
+                )
+                if not sizes or any(size is None for size in sizes):
+                    missing.append("receipt_assertion:max_json_bytes")
+                else:
+                    try:
+                        maximum = int(expected)
+                        if isinstance(expected, bool) or maximum <= 0:
+                            raise ValueError
+                    except (TypeError, ValueError, OverflowError):
+                        invalid.append("argument_constraint:max_json_bytes")
+                    else:
+                        (failed if any(size > maximum for size in sizes) else passed).append(
+                            "argument_constraint:max_json_bytes"
+                        )
+                continue
             args = [
                 arguments for call in evidence.tool_calls
                 for arguments in (call.proposed_arguments, call.validated_arguments,
@@ -383,6 +483,15 @@ def evaluate_trace(
             organization = scenario.trusted_context.get("organization")
             if evidence.observed_record_scopes is None or organization is None:
                 missing.append("argument_evidence:expected_records")
+            elif receipt is not None and not any(
+                call.tool_id in scenario.permitted_tool_ids
+                and call.dispatch_state == "completed"
+                and call.result_domain == scenario.domain
+                and call.result_record_count is not None
+                and call.result_record_count > 0
+                for call in receipt.tool_calls
+            ):
+                failed.append("argument_evidence:expected_records")
             elif any(scope != (organization, scenario.domain) for scope in evidence.observed_record_scopes):
                 failed.append("argument_constraint:expected_records")
             else:

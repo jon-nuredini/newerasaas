@@ -90,6 +90,12 @@ class ExecutionEvent(BaseModel):
     status: ExecutionStatus | None = None
     duration_ms: int | None = Field(default=None, ge=0)
     evaluation_receipt: ExecutionReceipt | None = None
+    evaluation_scenario_id: str | None = Field(default=None, max_length=32)
+    evaluation_pending: bool = False
+    evaluation_outcome: str | None = Field(default=None, max_length=32)
+    evaluation_passed: bool | None = None
+    evaluation_failed_assertions: tuple[str, ...] = Field(default=(), max_length=32)
+    evaluation_missing_evidence: tuple[str, ...] = Field(default=(), max_length=32)
 
 
 @dataclass(frozen=True, slots=True)
@@ -566,8 +572,14 @@ class ConversationOrchestrator:
                             if proposal.call_reference is not None else None
                         ),
                         "proposed_arguments_sha256": digest(proposal.arguments),
+                        "proposed_arguments_bytes": len(json.dumps(
+                            proposal.arguments, sort_keys=True, separators=(",", ":"),
+                            ensure_ascii=False,
+                        ).encode("utf-8")),
                         "validated_arguments_sha256": None,
+                        "validated_arguments_bytes": None,
                         "dispatched_arguments_sha256": None,
+                        "dispatched_arguments_bytes": None,
                         "role_authorization": "not_checked",
                         "entitlement": "not_checked",
                         "dispatch_state": "not_started",
@@ -575,6 +587,8 @@ class ConversationOrchestrator:
                         "result_domain": None,
                         "result_record_count": None,
                         "continuation_iteration": None,
+                        "continuation_run_id": None,
+                        "continuation_correlation_id": None,
                         "continuation_completed": False,
                     }
                     if self._include_evaluation_receipts:
@@ -595,6 +609,10 @@ class ConversationOrchestrator:
                         tool_receipt["validated_arguments_sha256"] = digest(
                             arguments.model_dump(mode="json")
                         )
+                        tool_receipt["validated_arguments_bytes"] = len(json.dumps(
+                            arguments.model_dump(mode="json"), sort_keys=True,
+                            separators=(",", ":"), ensure_ascii=False,
+                        ).encode("utf-8"))
                     emit_execution_event(
                         run_id=run_id,
                         correlation_id=context.correlation_id,
@@ -644,6 +662,10 @@ class ConversationOrchestrator:
                             tool_receipt["dispatched_arguments_sha256"] = digest(
                                 arguments.model_dump(mode="json")
                             )
+                            tool_receipt["dispatched_arguments_bytes"] = len(json.dumps(
+                                arguments.model_dump(mode="json"), sort_keys=True,
+                                separators=(",", ":"), ensure_ascii=False,
+                            ).encode("utf-8"))
                         result = await _run_tool_with_deadline(
                             asyncio.to_thread(
                                 authorize_and_run_tool,
@@ -740,6 +762,8 @@ class ConversationOrchestrator:
                     )
                     if self._include_evaluation_receipts:
                         tool_receipt["continuation_iteration"] = iteration + 2
+                        tool_receipt["continuation_run_id"] = run_id
+                        tool_receipt["continuation_correlation_id"] = context.correlation_id
 
                     # Completion of the next provider turn is recorded at its
                     # validated terminal below, never merely when a continuation

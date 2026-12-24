@@ -42,6 +42,11 @@ export interface IntelligenceEventEnvelope {
     sequence: number;
     run_id: string;
     correlation_id: string;
+    evaluation_scenario_id?: string | null;
+    evaluation_outcome?: string | null;
+    evaluation_passed?: boolean | null;
+    evaluation_failed_assertions?: string[];
+    evaluation_missing_evidence?: string[];
   };
 }
 
