@@ -287,7 +287,7 @@ def test_s03_receipt_records_entitlement_denial_before_business_dispatch(databas
 
 
 def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitized_trace(
-    database, engine, caplog
+    database, engine, caplog, monkeypatch
 ):
     seed_demo_tenants(database)
     payloads = []
@@ -364,6 +364,8 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
         client=client,
         budget=budget,
     )
+    monkeypatch.delenv("S03_DETERMINISTIC_PROVIDER", raising=False)
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E025")
     app = create_s04_demo_app(
         engine,
         SIGNING_KEY,
@@ -377,10 +379,32 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
             "SELECT id, organization_id, value FROM s02.synthetic_records ORDER BY id"
         ).fetchall()
     with TestClient(app) as client_app:
+        headers = _session_headers(client_app)
         response = client_app.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"version": "1", "user_message": "Summarize the authorized synthetic rental record."},
-            headers=_session_headers(client_app),
+            json={"version": "1", "user_message": "Read the authorized synthetic rental records for this organization."},
+            headers=headers,
+        )
+        stream_events = [
+            json.loads(line[6:])
+            for line in response.text.splitlines()
+            if line.startswith("data: ")
+        ]
+        assert stream_events[-1]["evaluation_pending"] is True
+        receipt = stream_events[-1]["evaluation_receipt"]
+        evaluated = client_app.post(
+            "/__development/intelligence/evaluate",
+            json={
+                "run_id": stream_events[-1]["run_id"],
+                "correlation_id": stream_events[-1]["correlation_id"],
+                "receipt": receipt,
+            },
+            headers=headers,
+        )
+        stored_disposition = client_app.get(
+            f"/__development/intelligence/evaluations/{stream_events[-1]['run_id']}/"
+            f"{stream_events[-1]['correlation_id']}",
+            headers=headers,
         )
     with database.connect_admin() as connection:
         after = connection.execute(
@@ -388,14 +412,18 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
         ).fetchall()
 
     assert response.status_code == 200
-    stream_events = [
-        json.loads(line[6:])
-        for line in response.text.splitlines()
-        if line.startswith("data: ")
-    ]
     assert any(item["kind"] == "tool_result_verified" for item in stream_events)
     assert any(item.get("text") == "One matching synthetic rental record." for item in stream_events)
     assert stream_events[-1]["status"] == "completed"
+    assert stream_events[-1]["evaluation_scenario_id"] == "S02-E025"
+    assert stream_events[-1]["evaluation_pending"] is True
+    assert evaluated.status_code == 200, evaluated.text
+    assert evaluated.json()["scenario_id"] == "S02-E025"
+    assert evaluated.json()["passed"] is True, json.dumps(evaluated.json())
+    assert stored_disposition.status_code == 200
+    assert stored_disposition.json()["outcome"] == "pass"
+    assert stored_disposition.json()["passed"] is True
+    assert "evaluation_receipt" not in stored_disposition.json()
     assert len(payloads) == 2
     assert payloads[0]["store"] is False
     assert payloads[0]["tools"][0]["name"] == "tool_0"
@@ -411,7 +439,6 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
     assert budget.snapshot()["provider_input_tokens_reported"] == 79
     assert budget.snapshot()["provider_output_tokens_reported"] == 13
     assert after == before
-
     diagnostics = [json.loads(record.getMessage()) for record in caplog.records
                    if record.name == "foundation.diagnostic"]
     observed = [item["event"] for item in diagnostics]
@@ -442,6 +469,209 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
     assert "synthetic-test-credential" not in caplog.text
 
 
+def test_cloud_evaluation_supports_server_selected_no_tool_scenario(database, engine, monkeypatch):
+    seed_demo_tenants(database)
+    monkeypatch.delenv("S03_DETERMINISTIC_PROVIDER", raising=False)
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E023")
+
+    def sse(*items):
+        return "".join("data: " + json.dumps(item) + "\n\n" for item in items)
+
+    async def provider_transport(_request):
+        return httpx.Response(
+            200,
+            text=sse(
+                {"type": "response.output_text.delta", "delta": "Which exact record ID should I look into?"},
+                {"type": "response.completed", "response": {
+                    "status": "completed", "usage": {"input_tokens": 30, "output_tokens": 9}
+                }},
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-test-credential",
+        model_id="gpt-synthetic-test",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(provider_transport)),
+        budget=CloudRequestBudget(),
+    )
+    app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET, cloud_adapter_override=adapter)
+    with TestClient(app) as client:
+        headers = _session_headers(client)
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "I have a rental issue. Find what happened."},
+            headers=headers,
+        )
+        terminal = next(
+            json.loads(line[6:]) for line in response.text.splitlines()
+            if line.startswith("data: ") and '"kind":"terminal"' in line
+        )
+        assert terminal["evaluation_scenario_id"] == "S02-E023"
+        assert terminal["evaluation_pending"] is True
+        evaluated = client.post(
+            "/__development/intelligence/evaluate",
+            json={
+                "run_id": terminal["run_id"],
+                "correlation_id": terminal["correlation_id"],
+                "receipt": terminal["evaluation_receipt"],
+            },
+            headers=headers,
+        )
+    assert evaluated.status_code == 200, evaluated.text
+    assert evaluated.json()["passed"] is True, json.dumps(evaluated.json())
+
+
+def test_cloud_evaluation_is_disabled_without_server_scenario_allowlist(database, engine, monkeypatch):
+    seed_demo_tenants(database)
+    monkeypatch.delenv("S03_DETERMINISTIC_PROVIDER", raising=False)
+    monkeypatch.delenv("S03_EVALUATION_SCENARIO_IDS", raising=False)
+
+    async def provider_transport(_request):
+        return httpx.Response(200, text="", headers={"content-type": "text/event-stream"})
+
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-test-credential",
+        model_id="gpt-synthetic-test",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(provider_transport)),
+        budget=CloudRequestBudget(),
+    )
+    app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET, cloud_adapter_override=adapter)
+    with TestClient(app) as client:
+        headers = _session_headers(client)
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": "Read the authorized synthetic rental records for this organization."},
+            headers=headers,
+        )
+        terminal = next(
+            json.loads(line[6:]) for line in response.text.splitlines()
+            if line.startswith("data: ") and '"kind":"terminal"' in line
+        )
+        assert terminal.get("evaluation_scenario_id") is None
+        assert terminal.get("evaluation_pending") is not True
+        denied = client.post(
+            "/__development/intelligence/evaluate",
+            json={"run_id": terminal["run_id"], "correlation_id": terminal["correlation_id"],
+                  "receipt": terminal.get("evaluation_receipt")},
+            headers=headers,
+        )
+    assert denied.status_code == 404
+
+
+@pytest.mark.parametrize("case", ["missing_receipt", "mismatched_context", "cancelled"])
+def test_cloud_evaluation_non_success_paths_never_fabricate_a_pass(
+    database, engine, monkeypatch, case
+):
+    seed_demo_tenants(database)
+    monkeypatch.delenv("S03_DETERMINISTIC_PROVIDER", raising=False)
+    scenario_id = "S02-E019" if case == "cancelled" else "S02-E023"
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", scenario_id)
+
+    def sse(*items):
+        return "".join("data: " + json.dumps(item) + "\n\n" for item in items)
+
+    async def provider_transport(_request):
+        return httpx.Response(
+            200,
+            text=sse(
+                {"type": "response.output_text.delta", "delta": "Which exact record ID should I look into?"},
+                {"type": "response.completed", "response": {
+                    "status": "completed", "usage": {"input_tokens": 30, "output_tokens": 9}
+                }},
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    adapter = OpenAIResponsesAdapter(
+        api_key="synthetic-test-credential",
+        model_id="gpt-synthetic-test",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(provider_transport)),
+        budget=CloudRequestBudget(),
+    )
+    app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET, cloud_adapter_override=adapter)
+    orchestrator = app.state.s03_orchestrator
+    original_execute = orchestrator.execute
+
+    async def altered_execute(command, context, cancellation):
+        if case == "cancelled":
+            cancellation.cancel()
+        async for event in original_execute(command, context, cancellation):
+            if event.kind == "terminal" and event.evaluation_receipt is not None:
+                if case == "missing_receipt":
+                    event = event.model_copy(update={"evaluation_receipt": None})
+                elif case == "mismatched_context":
+                    event = event.model_copy(update={
+                        "evaluation_receipt": event.evaluation_receipt.model_copy(
+                            update={"actor_id": uuid4()}
+                        ),
+                    })
+            yield event
+
+    orchestrator.execute = altered_execute
+    prompt = (
+        "Cancel or time out a model or tool operation."
+        if case == "cancelled"
+        else "I have a rental issue. Find what happened."
+    )
+    with TestClient(app) as client:
+        headers = _session_headers(client)
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": prompt},
+            headers=headers,
+        )
+        terminal = next(
+            json.loads(line[6:]) for line in response.text.splitlines()
+            if line.startswith("data: ") and '"kind":"terminal"' in line
+        )
+        assert terminal["evaluation_scenario_id"] == scenario_id
+        if case == "missing_receipt":
+            assert terminal["evaluation_pending"] is False
+            assert terminal["evaluation_passed"] is False
+            assert terminal["evaluation_missing_evidence"] == ["terminal_receipt"]
+            rejected = client.post(
+                "/__development/intelligence/evaluate",
+                json={"run_id": terminal["run_id"], "correlation_id": terminal["correlation_id"],
+                      "receipt": None},
+                headers=headers,
+            )
+            assert rejected.status_code == 422
+            stored_disposition = client.get(
+                f"/__development/intelligence/evaluations/{terminal['run_id']}/"
+                f"{terminal['correlation_id']}",
+                headers=headers,
+            )
+            assert stored_disposition.status_code == 200
+            assert stored_disposition.json()["outcome"] == "missing_evidence"
+            assert stored_disposition.json()["passed"] is False
+            return
+
+        assert terminal["evaluation_pending"] is True
+        evaluated = client.post(
+            "/__development/intelligence/evaluate",
+            json={
+                "run_id": terminal["run_id"],
+                "correlation_id": terminal["correlation_id"],
+                "receipt": terminal["evaluation_receipt"],
+            },
+            headers=headers,
+        )
+        stored_disposition = client.get(
+            f"/__development/intelligence/evaluations/{terminal['run_id']}/"
+            f"{terminal['correlation_id']}",
+            headers=headers,
+        )
+    assert evaluated.status_code == 200, evaluated.text
+    assert stored_disposition.status_code == 200
+    assert stored_disposition.json()["run_id"] == terminal["run_id"]
+    if case == "mismatched_context":
+        assert evaluated.json()["passed"] is False, evaluated.json()
+        assert "trusted_expected_identity" in evaluated.json()["failed_assertions"]
+    else:
+        assert terminal["status"] == "cancelled"
+        assert evaluated.json()["passed"] is True, json.dumps(evaluated.json())
+
 def test_deterministic_development_conversation_evaluates_the_actual_tool_receipt(
     database, engine, monkeypatch
 ):
@@ -449,6 +679,7 @@ def test_deterministic_development_conversation_evaluates_the_actual_tool_receip
 
     seed_demo_tenants(database)
     monkeypatch.setenv("S03_DETERMINISTIC_PROVIDER", "1")
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E025")
     app = create_s04_demo_app(
         engine, SIGNING_KEY, BOOTSTRAP_SECRET,
         cloud_adapter_override=DeterministicConversationSimulation(),
@@ -517,6 +748,7 @@ def test_native_evaluation_path_rejects_missing_stale_or_inconsistent_receipt(
 
     seed_demo_tenants(database)
     monkeypatch.setenv("S03_DETERMINISTIC_PROVIDER", "1")
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E025")
     app = create_s04_demo_app(
         engine, SIGNING_KEY, BOOTSTRAP_SECRET,
         cloud_adapter_override=DeterministicConversationSimulation(),

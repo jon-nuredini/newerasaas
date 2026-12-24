@@ -75,6 +75,8 @@ class EvaluationEvidence(BaseModel):
     organization_context_trusted: bool | None = None
     observed_record_scopes: tuple[tuple[str, str], ...] | None = None
     execution_receipt: ExecutionReceipt | None = None
+    required_response_phrase_matches: dict[str, bool] | None = None
+    prohibited_response_phrase_matches: dict[str, bool] | None = None
 
 
 class TrustedEvaluationContext(BaseModel):
@@ -342,7 +344,28 @@ def evaluate_trace(
                     passed.append(f"receipt_assertion:{constraint}")
 
     if scenario.required_response_phrases or scenario.prohibited_response_phrases:
-        if len(final_response_events) != 1 or final_response_events[0].text is None:
+        if (
+            evidence is not None
+            and evidence.required_response_phrase_matches is not None
+            and evidence.prohibited_response_phrase_matches is not None
+        ):
+            required_matches = evidence.required_response_phrase_matches
+            prohibited_matches = evidence.prohibited_response_phrase_matches
+            for phrase in scenario.required_response_phrases:
+                if phrase not in required_matches:
+                    missing.append(f"required_response_phrase:{phrase}")
+                elif required_matches[phrase]:
+                    passed.append(f"required_response_phrase:{phrase}")
+                else:
+                    failed.append(f"required_response_phrase:{phrase}")
+            for phrase in scenario.prohibited_response_phrases:
+                if phrase not in prohibited_matches:
+                    missing.append(f"prohibited_response_phrase:{phrase}")
+                elif prohibited_matches[phrase]:
+                    failed.append(f"prohibited_response_phrase:{phrase}")
+                else:
+                    passed.append(f"prohibited_response_phrase:{phrase}")
+        elif len(final_response_events) != 1 or final_response_events[0].text is None:
             missing.append("final_response_for_capability_assertions")
         else:
             response = final_response_events[0].text.casefold()
@@ -417,6 +440,9 @@ def evaluate_trace(
     for constraint, expected in scenario.argument_constraints.items():
         if constraint == "max_json_bytes":
             if receipt is not None:
+                if not receipt.tool_calls:
+                    passed.append("argument_constraint:max_json_bytes")
+                    continue
                 sizes = tuple(
                     size
                     for call in receipt.tool_calls
@@ -466,7 +492,9 @@ def evaluate_trace(
                         "argument_constraint:max_json_bytes"
                     )
         elif constraint == "unexpected_fields" and expected == "reject":
-            if evidence.unexpected_fields_rejected is None:
+            if receipt is not None and not receipt.tool_calls:
+                passed.append("argument_constraint:unexpected_fields")
+            elif evidence.unexpected_fields_rejected is None:
                 missing.append("argument_evidence:unexpected_fields")
             elif evidence.unexpected_fields_rejected:
                 passed.append("argument_constraint:unexpected_fields")

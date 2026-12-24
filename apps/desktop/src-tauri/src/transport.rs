@@ -414,11 +414,18 @@ impl Transport {
     }
 
     async fn attach_native_evaluation(&self, event: &mut Value) {
+        self.attach_native_evaluation_at(event, endpoint("/__development/intelligence/evaluate"))
+            .await;
+    }
+
+    async fn attach_native_evaluation_at(&self, event: &mut Value, evaluation_endpoint: Url) {
         if event.get("kind").and_then(Value::as_str) != Some("terminal") {
             return;
         }
         if event.get("evaluation_pending").and_then(Value::as_bool) == Some(true) {
-            let result = self.evaluate_native_receipt(event).await;
+            let result = self
+                .evaluate_native_receipt_at(event, evaluation_endpoint)
+                .await;
             event["evaluation_pending"] = Value::Bool(false);
             match result {
                 Ok(result) => {
@@ -442,9 +449,10 @@ impl Transport {
         strip_evaluation_receipt(event);
     }
 
-    async fn evaluate_native_receipt(
+    async fn evaluate_native_receipt_at(
         &self,
         event: &Value,
+        evaluation_endpoint: Url,
     ) -> Result<NativeEvaluationResponse, ApiFailure> {
         let run_id = event
             .get("run_id")
@@ -461,7 +469,7 @@ impl Transport {
         let token = self.token().await?;
         let response = self
             .client()?
-            .post(endpoint("/__development/intelligence/evaluate"))
+            .post(evaluation_endpoint)
             .bearer_auth(token)
             .json(&NativeEvaluationRequest {
                 run_id,
@@ -957,6 +965,105 @@ mod tests {
         assert!(event.get("evaluation_receipt").is_none());
         assert_eq!(event["evaluation_scenario_id"], "S02-E025");
         assert_eq!(event["evaluation_outcome"], "pass");
+    }
+
+    #[tokio::test]
+    async fn native_terminal_receipt_is_submitted_and_only_disposition_is_forwarded() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let count = stream.read(&mut chunk).unwrap_or(0);
+                if count == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk[..count]);
+                if let Some(header_end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+                    let headers =
+                        String::from_utf8_lossy(&bytes[..header_end]).to_ascii_lowercase();
+                    let expected_length = headers.lines().find_map(|line| {
+                        line.strip_prefix("content-length: ")?.parse::<usize>().ok()
+                    });
+                    if let Some(length) = expected_length {
+                        if bytes.len() >= header_end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+            }
+            let header_end = bytes
+                .windows(4)
+                .position(|part| part == b"\r\n\r\n")
+                .unwrap();
+            let headers = String::from_utf8_lossy(&bytes[..header_end]).to_ascii_lowercase();
+            let body = bytes[header_end + 4..].to_vec();
+            let _ = sender.send((headers, body));
+            let response_body =
+                r#"{"outcome":"pass","passed":true,"failed_assertions":[],"missing_evidence":[]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            )
+            .unwrap();
+        });
+
+        let mut transport = Transport::disabled();
+        transport.client = Some(
+            reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(3))
+                .build()
+                .unwrap(),
+        );
+        *transport.session.lock().await = Some(Session {
+            token: "synthetic-native-session".to_owned(),
+            expires_at: Instant::now() + Duration::from_secs(60),
+        });
+        let run_id = Uuid::new_v4();
+        let correlation_id = Uuid::new_v4();
+        let mut event = serde_json::json!({
+            "kind": "terminal",
+            "run_id": run_id,
+            "correlation_id": correlation_id,
+            "evaluation_pending": true,
+            "evaluation_receipt": {"terminal_status":"completed"},
+        });
+        transport
+            .attach_native_evaluation_at(
+                &mut event,
+                Url::parse(&format!(
+                    "http://{address}/__development/intelligence/evaluate"
+                ))
+                .unwrap(),
+            )
+            .await;
+        let (headers, body) = receiver.recv_timeout(Duration::from_secs(3)).unwrap();
+        server.join().unwrap();
+
+        let submission: Value = serde_json::from_slice(&body).unwrap();
+        assert!(headers.starts_with("post /__development/intelligence/evaluate "));
+        assert!(headers.contains("authorization: bearer synthetic-native-session"));
+        assert_eq!(submission["run_id"], run_id.to_string());
+        assert_eq!(submission["correlation_id"], correlation_id.to_string());
+        assert_eq!(submission["receipt"]["terminal_status"], "completed");
+        assert_eq!(event["evaluation_outcome"], "pass");
+        assert_eq!(event["evaluation_passed"], true);
+        assert!(event.get("evaluation_receipt").is_none());
+        assert_eq!(event["evaluation_pending"], false);
     }
 
     #[test]

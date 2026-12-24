@@ -11,6 +11,7 @@ def test_backend_validation_runner_strips_provider_credentials_and_routing():
             "S03_CLOUD_EXECUTION_ENABLED": "1",
             "S03_OPENAI_MODEL": "synthetic-model",
             "S03_DETERMINISTIC_PROVIDER": "1",
+            "S03_EVALUATION_SCENARIO_IDS": "S02-E025",
             "PATH": "synthetic-path",
         },
         "synthetic-restricted-postgres-dsn",
@@ -20,6 +21,7 @@ def test_backend_validation_runner_strips_provider_credentials_and_routing():
     assert "S03_CLOUD_EXECUTION_ENABLED" not in child
     assert "S03_OPENAI_MODEL" not in child
     assert "S03_DETERMINISTIC_PROVIDER" not in child
+    assert "S03_EVALUATION_SCENARIO_IDS" not in child
     assert child["S02_TEST_ADMIN_DSN"] == "synthetic-restricted-postgres-dsn"
     assert child["S02_REQUIRE_POSTGRES"] == "1"
 
@@ -29,6 +31,7 @@ def test_cloud_key_is_removed_from_child_environments_and_enablement_is_backend_
         "OPENAI_API_KEY": "synthetic-key-not-for-use",
         "S03_CLOUD_EXECUTION_ENABLED": "1",
         "S03_OPENAI_MODEL": "synthetic-model",
+        "S03_EVALUATION_SCENARIO_IDS": "S02-E025",
         "S04_DEV_BOOTSTRAP_SECRET": "synthetic-bootstrap-secret",
         "S02_TEST_AUTH_KEY": "synthetic-test-auth-secret",
         "PATH": "synthetic-path",
@@ -39,10 +42,12 @@ def test_cloud_key_is_removed_from_child_environments_and_enablement_is_backend_
 
     assert backend["S03_OPENAI_MODEL"] == "synthetic-model"
     assert backend["S03_CLOUD_EXECUTION_ENABLED"] == "1"
+    assert backend["S03_EVALUATION_SCENARIO_IDS"] == "S02-E025"
     assert "OPENAI_API_KEY" not in tauri
     assert "OPENAI_API_KEY" not in backend
     assert "S03_OPENAI_MODEL" not in tauri
     assert "S03_CLOUD_EXECUTION_ENABLED" not in tauri
+    assert "S03_EVALUATION_SCENARIO_IDS" not in tauri
     assert "S04_DEV_BOOTSTRAP_SECRET" not in backend
     assert "S02_TEST_AUTH_KEY" not in backend
     assert "S04_DEV_BOOTSTRAP_SECRET" not in tauri

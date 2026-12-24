@@ -110,7 +110,7 @@ def tauri_process_environment(source=None):
     }
     for name in (
         "OPENAI_API_KEY", "S03_OPENAI_MODEL", "S03_CLOUD_EXECUTION_ENABLED",
-        "S03_DETERMINISTIC_PROVIDER",
+        "S03_DETERMINISTIC_PROVIDER", "S03_EVALUATION_SCENARIO_IDS",
     ):
         environment.pop(name, None)
     return environment
