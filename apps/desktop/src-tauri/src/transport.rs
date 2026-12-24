@@ -1044,7 +1044,11 @@ mod tests {
         let runs: Vec<NativeEvaluationRun> =
             serde_json::from_str(&std::env::var("S03_NATIVE_TEST_RUNS").expect("scenario runs"))
                 .expect("valid scenario run list");
-        assert_eq!(runs.len(), 8, "the required rehearsal contains eight runs");
+        assert_eq!(
+            runs.len(),
+            10,
+            "the authorized preflight contains ten scenarios"
+        );
         let transport = Transport::from_credentials_at(&root, &bootstrap, origin)
             .expect("pinned HTTPS transport initializes");
         let mut run_ids = std::collections::HashSet::new();
@@ -1177,6 +1181,7 @@ mod tests {
                     "tool_ids": events.iter().filter_map(|event| event.get("tool_id").and_then(Value::as_str)).collect::<Vec<_>>(),
                     "evaluation_failed_assertions": terminal.get("evaluation_failed_assertions"),
                     "evaluation_missing_evidence": terminal.get("evaluation_missing_evidence"),
+                    "safe_error_code": terminal.get("error_code"),
                     "text_stream_started": has_text,
                     "terminal_received": true
                 }));
