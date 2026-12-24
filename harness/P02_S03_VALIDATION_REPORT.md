@@ -355,6 +355,10 @@ No live provider request or credential inspection occurred. Before and after a s
 
 EVAL-02 is remediated pending independent GOV-001 verification. Mocked rehearsal readiness is not live model validation. No new live trials were authorized or run. S03 remains unaccepted; Cloud remains disabled.
 
+### Publication and exact-revision CI
+
+The source/test correction was committed as `cd5c1aa`, the review handoff as `cd486fe`, and the CI runner prerequisite correction as `8c8e43fa38386e077eac7ad023bbbf82b6cbeb02`. Exact-revision GitHub Actions run `51623990192` passed on that candidate: Windows checks, native build, and artifact exclusion; Linux desktop tests, build, audit, and artifact checks; and the restricted PostgreSQL security suite. The immediately preceding run `51622403599` had Windows and Linux pass, but PostgreSQL failed before the integrated test could run because GLib development packages were absent. The runner now installs the same Tauri Linux prerequisites already used in the desktop lane. No application assertion failed in the first run; its failure was native test compilation environment setup. The final documentation-only handoff commit is tracked separately and is subject to its own exact-revision CI run.
+
 ## Focused receipt integrity and native evaluation remediation - 2026-12-24
 
 ### Review baseline and original findings
