@@ -91,3 +91,24 @@ The implementation session reports 67 focused and 185 full backend tests passed 
 Implementation source revision to inspect: `734c821c1355bd90a9d9c0999510318810c10f9d`, based on `194d2929af4e0cfe86740cac59414511176ae6d4`. Verify the final published handoff revision and exact-revision CI against the current branch tip before beginning.
 
 The four-trial plan in the validation report is a proposal only and is not sufficient for full P02-AC01/P02-AC04 phase exit: it provides no within-scenario replication, current tools have no relative-date argument, and Local evidence belongs to the later P02-S04. Do not infer extra authorization. If assessing the plan, treat two positive-control repeats (one rental English, one agency Albanian) as only a minimum replication floor, with total evaluation size still governed by the founder-approved P02-AC04 success target.
+
+## Focused re-review - trusted receipts and native evaluation - 2026-12-24
+
+Review implementation source commit `2a5edf1033f5ac8d9b3d61f21d383602b8c689b6` and the exact published tip of `codex/p02-intelligence`; verify the tip's exact-revision CI. This is a focused follow-up to the separate GOV-001 REQUIRE CHANGES on EVAL-01 and EVAL-02. The implementation agent must not conduct or claim independent approval.
+
+The implementation-session report records that EVAL-01 false PASS was reproduced before correction: receipt actor, organization, provider and model mismatched trusted expectations and required continuation was absent, yet the baseline evaluator passed. EVAL-02 arose because the native terminal receipt was not connected to the authoritative evaluator. Corrections add expected server context, required completed-tool continuation checks, a bounded one-shot development capture and native authenticated receipt submission. Rust now strips the receipt before forwarding to React.
+
+Independently inspect actual source and tests. Verify:
+
+- Exact run/correlation/actor/organization/provider/model binding comes from trusted application context, never the receipt or model output.
+- Every mandatory argument, authorization, dispatch, result, continuation, terminal and business-state assertion is evaluated or yields non-PASS.
+- An unchanged-state assertion uses trusted pre/post observations; missing snapshots cannot pass.
+- The native handler submits the exact terminal receipt over the existing pinned authenticated transport, handles stale/missing/inconsistent/duplicate inputs as non-PASS, and forwards no receipt hashes or identity evidence to React.
+- Capture capacity/lifetime and one-shot consumption are bounded; actor, organization and run cannot be crossed.
+- Deterministic S02-E025 exercises actual restricted PostgreSQL and the registered read-only tool. It is not live model evidence.
+- Development routes, scenario catalog and receipt collection are absent from production backend and native artifacts.
+- Active ledger and all previous historic evidence remain untouched; B10 stays `uncertain`.
+
+Implementation-session validation is reported as 74 focused backend passes, 191 full backend passes against disposable PostgreSQL 17.12, 18 frontend passes plus production build, and 19 Rust passes with one existing opt-in test ignored. The live Foundation window showed the deterministic scenario result and PASS disposition. Reproduce the relevant tests and inspect the exact published CI. No billable request, credential access, budget change or live Cloud execution is authorized for this review.
+
+Return APPROVE, REQUIRE CHANGES, REJECT or BLOCKED. For each finding include severity, exact source, reproducible mechanism, impact, minimum correction and blocking status. Disclose model/session provenance and previous participation. Preserve S03 unaccepted and do not authorize S04.

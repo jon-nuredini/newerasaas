@@ -188,3 +188,9 @@ The final controlled batch remains blocked for complete evaluation. Its native-r
 Read-only ledger reconciliation confirms seven pre-batch reservations were five legacy-unattributed requests plus two completed M02.1 request rows. The two unexplained historical attempts remain within the five-request legacy aggregate. Cumulative values remain unchanged at 24 requests, 39,267 input-byte proxy units, 28,800 output tokens, `$0.15905025` estimated reservation, and 8,557/1,008 reported input/output tokens. The conservative trial denominator remains 16/20. Any future live call still requires separate founder authorization and unchanged preflight checks.
 
 The source/test correction is revision `734c821c1355bd90a9d9c0999510318810c10f9d` on baseline `194d2929af4e0cfe86740cac59414511176ae6d4`. Its focused GOV-001 re-review remains pending.
+
+## P02-S03 receipt integrity follow-up authorization - 2026-12-24
+
+The founder authorized focused correction of EVAL-01 and EVAL-02 against reviewed candidate `7b695417e57faa59090329c0ea340060313a9e1c`. The scope covered trusted receipt identity/lifecycle binding, native receipt collection into the existing evaluator, regression tests, bounded evidence handling, documentation, publication and exact-revision CI. It did not authorize live provider requests, credential inspection, ledger modification, S03 acceptance or S04.
+
+Implementation source commit `2a5edf1033f5ac8d9b3d61f21d383602b8c689b6` includes the corrections and test coverage. Local deterministic native validation displayed S02-E025 PASS after an authorized read. Local evidence is implementation-session evidence only. EVAL-01 and EVAL-02 are remediated pending independent GOV-001 verification. B10 remains uncertain and the previous live stop policy remains unchanged. No new live trial or S03 acceptance is authorized by this record.
