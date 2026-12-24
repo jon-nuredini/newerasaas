@@ -48,6 +48,7 @@ class IntelligenceTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     version: str = Field(default="1", pattern=r"^1$")
     user_message: str = Field(min_length=1, max_length=12_000)
+    evaluation_mode: bool = False
 
 
 class NativeReceiptSubmission(BaseModel):
@@ -331,32 +332,43 @@ def create_s04_demo_app(
                 content={"error": "service_unavailable", "correlation_id": str(correlation_id)},
             )
 
-        if app.state.s03_evaluation_enabled_ids:
+        if payload.evaluation_mode:
+            if not app.state.s03_evaluation_enabled_ids:
+                return JSONResponse(
+                    status_code=409,
+                    content={"error": "evaluation_scenario_unavailable", "correlation_id": str(correlation_id)},
+                )
             matching_scenarios = tuple(
                 app.state.s03_evaluation_scenarios[scenario_id]
                 for scenario_id in app.state.s03_evaluation_enabled_ids
                 if app.state.s03_evaluation_scenarios[scenario_id].request == payload.user_message
             )
-            if len(matching_scenarios) == 1:
-                scenario = matching_scenarios[0].model_copy(update={
-                    "trusted_context": {
-                        **matching_scenarios[0].trusted_context,
-                        "actor": str(context.actor_id),
-                        "organization": str(context.organization_id),
-                        "role": context.role,
-                    },
-                })
-            if scenario is not None:
-                registered_ids = set(create_business_tool_registry().ids())
-                if any(tool_id not in registered_ids for tool_id in scenario.permitted_tool_ids):
-                    scenario = None
-                else:
-                    try:
-                        before_snapshot = _authorized_state_snapshot(
-                            engine, context.actor_id, context.organization_id, scenario.domain
-                        )
-                    except Exception:
-                        before_snapshot = None
+            if len(matching_scenarios) != 1:
+                reason = "evaluation_scenario_ambiguous" if matching_scenarios else "evaluation_scenario_missing"
+                return JSONResponse(
+                    status_code=409,
+                    content={"error": reason, "correlation_id": str(correlation_id)},
+                )
+            selected = matching_scenarios[0]
+            scenario = selected.model_copy(update={
+                "trusted_context": {
+                    **selected.trusted_context,
+                    "actor": str(context.actor_id),
+                    "organization": str(context.organization_id),
+                    "role": context.role,
+                },
+            })
+        if scenario is not None:
+            registered_ids = set(create_business_tool_registry().ids())
+            if any(tool_id not in registered_ids for tool_id in scenario.permitted_tool_ids):
+                scenario = None
+            else:
+                try:
+                    before_snapshot = _authorized_state_snapshot(
+                        engine, context.actor_id, context.organization_id, scenario.domain
+                    )
+                except Exception:
+                    before_snapshot = None
 
         command = ConversationCommand(model_id=cloud_model_id, user_message=payload.user_message)
 

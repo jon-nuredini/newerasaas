@@ -382,7 +382,7 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
         headers = _session_headers(client_app)
         response = client_app.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"version": "1", "user_message": "Read the authorized synthetic rental records for this organization."},
+            json={"version": "1", "user_message": "Read the authorized synthetic rental records for this organization.", "evaluation_mode": True},
             headers=headers,
         )
         stream_events = [
@@ -500,7 +500,7 @@ def test_cloud_evaluation_supports_server_selected_no_tool_scenario(database, en
         headers = _session_headers(client)
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": "I have a rental issue. Find what happened."},
+            json={"user_message": "I have a rental issue. Find what happened.", "evaluation_mode": True},
             headers=headers,
         )
         terminal = next(
@@ -618,7 +618,7 @@ def test_cloud_evaluation_non_success_paths_never_fabricate_a_pass(
         headers = _session_headers(client)
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": prompt},
+            json={"user_message": prompt, "evaluation_mode": True},
             headers=headers,
         )
         terminal = next(
@@ -692,7 +692,7 @@ def test_deterministic_development_conversation_evaluates_the_actual_tool_receip
         headers = _session_headers(client)
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": "Read the authorized synthetic rental records for this organization."},
+            json={"user_message": "Read the authorized synthetic rental records for this organization.", "evaluation_mode": True},
             headers=headers,
         )
     frames = [
@@ -780,7 +780,7 @@ def test_native_evaluation_path_rejects_missing_stale_or_inconsistent_receipt(
         headers = _session_headers(client)
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": "Read the authorized synthetic rental records for this organization."},
+            json={"user_message": "Read the authorized synthetic rental records for this organization.", "evaluation_mode": True},
             headers=headers,
         )
     terminal = next(

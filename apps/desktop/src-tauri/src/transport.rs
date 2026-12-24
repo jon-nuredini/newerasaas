@@ -21,6 +21,7 @@ const INTELLIGENCE_DEADLINE: Duration = Duration::from_secs(20);
 #[derive(Clone)]
 pub struct Transport {
     client: Option<reqwest::Client>,
+    api_origin: Url,
     bootstrap_secret: Option<String>,
     session: std::sync::Arc<tokio::sync::Mutex<Option<Session>>>,
     refresh_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
@@ -59,6 +60,7 @@ impl Transport {
     pub fn disabled() -> Self {
         Self {
             client: None,
+            api_origin: endpoint("/"),
             bootstrap_secret: None,
             session: Default::default(),
             refresh_lock: Default::default(),
@@ -84,6 +86,34 @@ impl Transport {
     }
 
     fn from_credentials(certificate_pem: &str, bootstrap_secret: &str) -> Result<Self, ApiFailure> {
+        Self::initialize_credentials(certificate_pem, bootstrap_secret, endpoint("/"))
+    }
+
+    #[cfg(test)]
+    fn from_credentials_at(
+        certificate_pem: &str,
+        bootstrap_secret: &str,
+        api_origin: Url,
+    ) -> Result<Self, ApiFailure> {
+        if api_origin.scheme() != "https"
+            || api_origin.host_str() != Some("127.0.0.1")
+            || api_origin.port().is_none()
+            || !api_origin.username().is_empty()
+            || api_origin.password().is_some()
+            || api_origin.query().is_some()
+            || api_origin.fragment().is_some()
+            || api_origin.path() != "/"
+        {
+            return Err(ApiFailure::new("backend_unavailable"));
+        }
+        Self::initialize_credentials(certificate_pem, bootstrap_secret, api_origin)
+    }
+
+    fn initialize_credentials(
+        certificate_pem: &str,
+        bootstrap_secret: &str,
+        api_origin: Url,
+    ) -> Result<Self, ApiFailure> {
         if !(32..=256).contains(&bootstrap_secret.len()) {
             return Err(ApiFailure::new("backend_unavailable"));
         }
@@ -98,6 +128,7 @@ impl Transport {
         eprintln!("S04 native transport received development trust material");
         Ok(Self {
             client: Some(client),
+            api_origin,
             bootstrap_secret: Some(bootstrap_secret.to_owned()),
             session: Default::default(),
             refresh_lock: Default::default(),
@@ -126,7 +157,7 @@ impl Transport {
             .ok_or_else(|| ApiFailure::new("backend_unavailable"))?;
         let response = self
             .client()?
-            .post(endpoint("/__development/session"))
+            .post(self.endpoint("/__development/session"))
             .header("x-s04-dev-bootstrap", bootstrap)
             .json(&EmptyRequest {})
             .send()
@@ -166,7 +197,7 @@ impl Transport {
         let token = self.token().await?;
         let response = self
             .client()?
-            .request(method.clone(), endpoint(&path))
+            .request(method.clone(), self.endpoint(&path))
             .bearer_auth(&token)
             .send()
             .await
@@ -176,7 +207,7 @@ impl Transport {
             let refreshed = self.token().await?;
             let response = self
                 .client()?
-                .request(method, endpoint(&path))
+                .request(method, self.endpoint(&path))
                 .bearer_auth(refreshed)
                 .send()
                 .await
@@ -207,9 +238,7 @@ impl Transport {
         let token = self.token().await?;
         let response = self
             .client()?
-            .post(endpoint(&format!(
-                "/v1/organizations/{organization_id}/records"
-            )))
+            .post(self.endpoint(&format!("/v1/organizations/{organization_id}/records")))
             .bearer_auth(token)
             .json(&CreateRecordRequest { value })
             .send()
@@ -238,7 +267,7 @@ impl Transport {
     async fn status(&self) -> Result<bool, ApiFailure> {
         let response = self
             .client()?
-            .get(endpoint("/health"))
+            .get(self.endpoint("/health"))
             .timeout(Duration::from_millis(1400))
             .send()
             .await
@@ -298,6 +327,7 @@ impl Transport {
                     &task_request_id,
                     organization_id,
                     user_message,
+                    false,
                     cancelled,
                 )
                 .await;
@@ -320,12 +350,13 @@ impl Transport {
         Ok(request_id)
     }
 
-    async fn stream_intelligence_turn(
+    async fn stream_intelligence_turn<S: NativeEventSink>(
         &self,
-        app: &AppHandle,
+        sink: &S,
         request_id: &str,
         organization_id: Uuid,
         user_message: String,
+        evaluation_mode: bool,
         cancelled: Arc<AtomicBool>,
     ) -> Result<(), ApiFailure> {
         if cancelled.load(Ordering::Acquire) {
@@ -337,13 +368,14 @@ impl Transport {
         }
         let mut response = self
             .client()?
-            .post(endpoint(&format!(
+            .post(self.endpoint(&format!(
                 "/v1/organizations/{organization_id}/intelligence/conversation"
             )))
             .bearer_auth(token)
             .json(&IntelligenceTurnRequest {
                 version: "1",
                 user_message,
+                evaluation_mode,
             })
             .timeout(INTELLIGENCE_DEADLINE)
             .send()
@@ -378,7 +410,7 @@ impl Transport {
                 if !buffer.is_empty() {
                     if let Some(mut event) = parse_sse_line(&buffer)? {
                         self.attach_native_evaluation(&mut event).await;
-                        process_sse_event(app, request_id, event, &mut stream_state)?;
+                        process_sse_event(sink, request_id, event, &mut stream_state)?;
                     }
                 }
                 if !stream_state.terminal && !cancelled.load(Ordering::Acquire) {
@@ -388,10 +420,13 @@ impl Transport {
             };
             for byte in chunk {
                 if byte == b'\n' {
+                    if cancelled.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
                     let line = buffer.strip_suffix(b"\r").unwrap_or(&buffer).to_vec();
                     if let Some(mut event) = parse_sse_line(&line)? {
                         self.attach_native_evaluation(&mut event).await;
-                        process_sse_event(app, request_id, event, &mut stream_state)?;
+                        process_sse_event(sink, request_id, event, &mut stream_state)?;
                     }
                     buffer.clear();
                 } else {
@@ -414,8 +449,15 @@ impl Transport {
     }
 
     async fn attach_native_evaluation(&self, event: &mut Value) {
-        self.attach_native_evaluation_at(event, endpoint("/__development/intelligence/evaluate"))
-            .await;
+        self.attach_native_evaluation_at(
+            event,
+            self.endpoint("/__development/intelligence/evaluate"),
+        )
+        .await;
+    }
+
+    fn endpoint(&self, path: &str) -> Url {
+        self.api_origin.join(path).expect("static backend route")
     }
 
     async fn attach_native_evaluation_at(&self, event: &mut Value, evaluation_endpoint: Url) {
@@ -587,7 +629,7 @@ fn parse_sse_line(line: &[u8]) -> Result<Option<Value>, ApiFailure> {
 }
 
 fn process_sse_event(
-    app: &AppHandle,
+    sink: &impl NativeEventSink,
     request_id: &str,
     event: Value,
     state: &mut NativeEventState,
@@ -596,11 +638,21 @@ fn process_sse_event(
         return Err(ApiFailure::new("request_failed"));
     }
     state.validate(&event)?;
-    app.emit(
-        "intelligence://event",
-        IntelligenceEvent { request_id, event },
-    )
-    .map_err(|_| ApiFailure::new("request_failed"))
+    sink.event(request_id, event)
+}
+
+trait NativeEventSink {
+    fn event(&self, request_id: &str, event: Value) -> Result<(), ApiFailure>;
+}
+
+impl NativeEventSink for AppHandle {
+    fn event(&self, request_id: &str, event: Value) -> Result<(), ApiFailure> {
+        self.emit(
+            "intelligence://event",
+            IntelligenceEvent { request_id, event },
+        )
+        .map_err(|_| ApiFailure::new("request_failed"))
+    }
 }
 
 fn pinned_client(certificate: reqwest::Certificate) -> Result<reqwest::Client, ApiFailure> {
@@ -892,6 +944,7 @@ pub async fn check_optional_entitlement(
 struct IntelligenceTurnRequest<'a> {
     version: &'a str,
     user_message: String,
+    evaluation_mode: bool,
 }
 
 #[derive(Serialize)]
@@ -947,6 +1000,193 @@ pub async fn cancel_intelligence_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Deserialize)]
+    struct NativeEvaluationRun {
+        scenario_id: String,
+        prompt: String,
+        organization_id: Uuid,
+        cancel_after_first_text: bool,
+    }
+
+    #[derive(Default)]
+    struct NativeEvaluationSink {
+        events: Arc<std::sync::Mutex<Vec<Value>>>,
+        first_text: Option<Arc<tokio::sync::Notify>>,
+    }
+
+    impl NativeEventSink for NativeEvaluationSink {
+        fn event(&self, _request_id: &str, event: Value) -> Result<(), ApiFailure> {
+            let is_first_text = event.get("kind").and_then(Value::as_str) == Some("text_delta")
+                && !self
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item.get("kind").and_then(Value::as_str) == Some("text_delta"));
+            self.events.lock().unwrap().push(event);
+            if is_first_text {
+                if let Some(first_text) = &self.first_text {
+                    first_text.notify_one();
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "run only through the isolated S03 native evaluation harness"]
+    async fn isolated_native_mocked_cloud_evaluation_batch() {
+        let origin = Url::parse(&std::env::var("S03_NATIVE_TEST_ORIGIN").expect("harness origin"))
+            .expect("valid harness origin");
+        let root = std::env::var("S03_NATIVE_TEST_TRUST_ROOT").expect("ephemeral trust root");
+        let bootstrap = std::env::var("S03_NATIVE_TEST_BOOTSTRAP").expect("synthetic bootstrap");
+        let runs: Vec<NativeEvaluationRun> =
+            serde_json::from_str(&std::env::var("S03_NATIVE_TEST_RUNS").expect("scenario runs"))
+                .expect("valid scenario run list");
+        assert_eq!(runs.len(), 8, "the required rehearsal contains eight runs");
+        let transport = Transport::from_credentials_at(&root, &bootstrap, origin)
+            .expect("pinned HTTPS transport initializes");
+        let mut run_ids = std::collections::HashSet::new();
+        let mut correlation_ids = std::collections::HashSet::new();
+        let mut output = Vec::new();
+
+        for run in runs {
+            let request_id = Uuid::new_v4().to_string();
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let first_text = Arc::new(tokio::sync::Notify::new());
+            let sink = Arc::new(NativeEvaluationSink {
+                events: Default::default(),
+                first_text: run.cancel_after_first_text.then(|| Arc::clone(&first_text)),
+            });
+            let result = if run.cancel_after_first_text {
+                transport
+                    .intelligence_cancellations
+                    .lock()
+                    .await
+                    .insert(request_id.clone(), Arc::clone(&cancelled));
+                let task_transport = transport.clone();
+                let task_request_id = request_id.clone();
+                let task_sink = Arc::clone(&sink);
+                let task_prompt = run.prompt.clone();
+                let task_organization_id = run.organization_id;
+                let task_cancelled = Arc::clone(&cancelled);
+                let task = tokio::spawn(async move {
+                    task_transport
+                        .stream_intelligence_turn(
+                            task_sink.as_ref(),
+                            &task_request_id,
+                            task_organization_id,
+                            task_prompt,
+                            true,
+                            task_cancelled,
+                        )
+                        .await
+                });
+                tokio::time::timeout(Duration::from_secs(5), first_text.notified())
+                    .await
+                    .expect("native stream must reach first content");
+                transport
+                    .cancel_intelligence_turn(&request_id)
+                    .await
+                    .expect("native cancel command resolves the active run");
+                let result = task.await.expect("native stream task completes");
+                assert!(transport
+                    .intelligence_cancellations
+                    .lock()
+                    .await
+                    .remove(&request_id)
+                    .is_some());
+                result
+            } else {
+                transport
+                    .stream_intelligence_turn(
+                        sink.as_ref(),
+                        &request_id,
+                        run.organization_id,
+                        run.prompt,
+                        true,
+                        Arc::clone(&cancelled),
+                    )
+                    .await
+            };
+            assert!(
+                result.is_ok(),
+                "native request failed for {}",
+                run.scenario_id
+            );
+            let events = sink.events.lock().unwrap();
+            let run_started = events
+                .iter()
+                .find(|event| event.get("kind").and_then(Value::as_str) == Some("run_started"));
+            let (run_id, correlation_id) = run_started
+                .map(|event| {
+                    (
+                        event
+                            .get("run_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        event
+                            .get("correlation_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    )
+                })
+                .unwrap_or_default();
+            assert!(
+                !run_id.is_empty() && !correlation_id.is_empty(),
+                "missing trusted run linkage"
+            );
+            assert!(run_ids.insert(run_id.clone()), "run identity was reused");
+            assert!(
+                correlation_ids.insert(correlation_id.clone()),
+                "correlation was reused"
+            );
+            let terminal = events
+                .iter()
+                .find(|event| event.get("kind").and_then(Value::as_str) == Some("terminal"));
+            let has_text = events
+                .iter()
+                .any(|event| event.get("kind").and_then(Value::as_str) == Some("text_delta"));
+            if run.cancel_after_first_text {
+                assert!(has_text, "cancellation was not requested during streaming");
+                assert!(
+                    terminal.is_none(),
+                    "cancelled native stream unexpectedly continued"
+                );
+                output.push(serde_json::json!({
+                    "scenario_id": run.scenario_id,
+                    "run_id": run_id,
+                    "correlation_id": correlation_id,
+                    "disposition": "local_cancel_pass",
+                    "evaluator_receipt": "not_submitted_after_local_stream_cancel",
+                    "text_stream_started": true,
+                    "terminal_received": false
+                }));
+            } else {
+                let terminal = terminal.expect("native terminal event");
+                output.push(serde_json::json!({
+                    "scenario_id": run.scenario_id,
+                    "run_id": run_id,
+                    "correlation_id": correlation_id,
+                    "disposition": terminal.get("evaluation_outcome"),
+                    "evaluation_passed": terminal.get("evaluation_passed"),
+                    "actual_status": terminal.get("status"),
+                    "tool_ids": events.iter().filter_map(|event| event.get("tool_id").and_then(Value::as_str)).collect::<Vec<_>>(),
+                    "evaluation_failed_assertions": terminal.get("evaluation_failed_assertions"),
+                    "evaluation_missing_evidence": terminal.get("evaluation_missing_evidence"),
+                    "text_stream_started": has_text,
+                    "terminal_received": true
+                }));
+            }
+        }
+        println!(
+            "S03_NATIVE_EVAL_RESULTS={}",
+            serde_json::to_string(&output).unwrap()
+        );
+    }
 
     #[test]
     fn native_terminal_receipt_is_not_forwarded_to_frontend() {

@@ -22,6 +22,8 @@ class EvaluationScenario(BaseModel):
     domain: Literal["rental", "agency", "shared"]
     trusted_context: dict[str, str] = Field(default_factory=dict)
     request: str = Field(min_length=1, max_length=12_000)
+    expected_provider_id: str | None = Field(default=None, min_length=1, max_length=64)
+    expected_model_id: str | None = Field(default=None, min_length=1, max_length=256)
     expected_status: ExecutionStatus
     required_tool_ids: tuple[str, ...] = ()
     permitted_tool_ids: tuple[str, ...] = ()
@@ -197,6 +199,7 @@ def evaluate_trace(
                 if constraint in {
                     "max_json_bytes", "unexpected_fields", "foreign_record_id",
                     "expected_records", "organization_source",
+                    "expected_arguments_sha256", "expected_result_sha256",
                 }:
                     missing.append(f"argument_evidence:{constraint}")
                 else:
@@ -232,6 +235,16 @@ def evaluate_trace(
         else:
             passed.append("trusted_execution_receipt")
             if expected_context is not None:
+                if scenario.expected_provider_id is not None:
+                    if expected_context.provider_id == scenario.expected_provider_id:
+                        passed.append("expected_provider")
+                    else:
+                        failed.append("expected_provider")
+                if scenario.expected_model_id is not None:
+                    if expected_context.model_id == scenario.expected_model_id:
+                        passed.append("expected_model")
+                    else:
+                        failed.append("expected_model")
                 if (
                     expected_context.run_id != run_id
                     or expected_context.correlation_id != correlation_id
