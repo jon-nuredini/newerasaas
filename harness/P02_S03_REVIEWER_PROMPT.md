@@ -158,3 +158,6 @@ Local implementation-session results: backend 203 passed against restricted Post
 Return a GOV-001 verdict of APPROVE, REQUIRE CHANGES, REJECT, or BLOCKED. Identify any findings with severity, exact source, mechanism, reproduction, impact, correction, and blocking status. Preserve EVAL-01/EVAL-02, REV-01/REV-02 and their historical dispositions unless concrete regression evidence exists. Do not claim live model quality, remote cancellation, S03 acceptance, or production readiness.
 
 Scoped source/test revision: `ecb3b762364f066ac7723a4823f171093c30de05`. Review the exact final published branch tip and exact-revision CI specified by the final handoff, not merely this source commit.
+## Final native activation candidate and CI
+
+Review candidate `cdceb21fd9826db2eebdcac68d39689f2b741d95` on `codex/p02-intelligence`; source/test commit `ecb3b762364f066ac7723a4823f171093c30de05`. Exact-revision CI run `51672909193` passed Windows checks, Linux desktop and restricted PostgreSQL security. Independently inspect the B01/B02 implementation and the documented visible-native evidence. Do not infer completion of the ten-scenario native rehearsal or disposable-credential/accounting/database requirement: these remain unverified. No live-provider behavior is claimed. GOV-001 review and S03 acceptance remain outstanding.
