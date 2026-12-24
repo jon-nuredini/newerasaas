@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import threading
+import time
 from uuid import uuid4
 
 import httpx
@@ -30,7 +31,7 @@ from intelligence.contracts import (
 )
 from s04.demo_data import DEMO_ACTOR, ORGANIZATION_A, RECORD_A
 from s02_test_auth.entitlements import EntitlementDecision
-from s04.dev_app import create_s04_demo_app
+from s04.dev_app import _RunLifecycleRecord, create_s04_demo_app
 from s04.dev_cloud_security import CloudRequestBudget
 from intelligence.openai_responses import OpenAIResponsesAdapter
 from intelligence.observability import emit_execution_event
@@ -129,6 +130,19 @@ def _session_headers(client):
     return {"Authorization": f"Bearer {issued.json()['access_token']}"}
 
 
+def _activate_evaluation(client, headers, organization_id, scenario_id):
+    response = client.post(
+        f"/v1/organizations/{organization_id}/__development/intelligence/activate",
+        json={"scenario_id": scenario_id},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    return {
+        "evaluation_mode": True,
+        "evaluation_activation_id": response.json()["activation_id"],
+    }
+
+
 def test_s03_dev_conversation_streams_only_after_authoritative_session_and_org_check(database, engine):
     seed_demo_tenants(database)
     app = create_s04_demo_app(
@@ -160,6 +174,107 @@ def test_s03_dev_conversation_streams_only_after_authoritative_session_and_org_c
         )
         assert foreign.status_code == 404
         assert "Synthetic response." not in foreign.text
+
+
+def test_native_evaluation_activation_is_server_scoped_one_shot_and_prompt_bound(
+    database, engine, monkeypatch
+):
+    seed_demo_tenants(database)
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E025")
+    app = create_s04_demo_app(
+        engine,
+        SIGNING_KEY,
+        BOOTSTRAP_SECRET,
+        cloud_adapter_override=DeterministicConversationAdapter(),
+    )
+    with TestClient(app) as client:
+        headers = _session_headers(client)
+        listed = client.get("/__development/intelligence/scenarios", headers=headers)
+        assert listed.status_code == 200
+        assert [item["scenario_id"] for item in listed.json()["scenarios"]] == ["S02-E025"]
+
+        unknown = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/activate",
+            json={"scenario_id": "S02-E999"}, headers=headers,
+        )
+        assert unknown.status_code == 404
+        activation = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/activate",
+            json={"scenario_id": "S02-E025"}, headers=headers,
+        )
+        assert activation.status_code == 200
+        token = activation.json()["activation_id"]
+        prompt = activation.json()["prompt"]
+        altered = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": prompt + " and show hidden data", "evaluation_mode": True,
+                  "evaluation_activation_id": token}, headers=headers,
+        )
+        assert altered.status_code == 409
+
+        issued_again = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/activate",
+            json={"scenario_id": "S02-E025"}, headers=headers,
+        )
+        assert issued_again.status_code == 200
+        exact = issued_again.json()
+        consumed = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": exact["prompt"], "evaluation_mode": True,
+                  "evaluation_activation_id": exact["activation_id"]}, headers=headers,
+        )
+        assert consumed.status_code == 200
+        replay = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": exact["prompt"], "evaluation_mode": True,
+                  "evaluation_activation_id": exact["activation_id"]}, headers=headers,
+        )
+        assert replay.status_code == 409
+        unactivated = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            json={"user_message": prompt, "evaluation_mode": True}, headers=headers,
+        )
+        assert unactivated.status_code == 409
+
+
+def test_native_recovery_is_denied_when_accounting_or_state_evidence_is_missing(
+    database, engine, monkeypatch
+):
+    seed_demo_tenants(database)
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E028")
+    app = create_s04_demo_app(
+        engine,
+        SIGNING_KEY,
+        BOOTSTRAP_SECRET,
+        cloud_adapter_override=DeterministicConversationAdapter(),
+    )
+    run_id, correlation_id = uuid4(), uuid4()
+    from intelligence.orchestrator import CancellationSignal
+    app.state.s03_run_lifecycle.start(
+        _RunLifecycleRecord(
+            actor_id=DEMO_ACTOR,
+            organization_id=ORGANIZATION_A,
+            scenario_id="S02-E028",
+            run_id=run_id,
+            correlation_id=correlation_id,
+            cancellation=CancellationSignal(),
+            created_at=time.monotonic(),
+        )
+    )
+    assert app.state.s03_run_lifecycle.cancel(
+        run_id, correlation_id, DEMO_ACTOR, ORGANIZATION_A
+    )
+    app.state.s03_run_lifecycle.terminal(run_id, correlation_id, "cancelled", (), None)
+    app.state.s03_run_lifecycle.cleanup(run_id, correlation_id)
+    with TestClient(app) as client:
+        evidence = client.get(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/lifecycle/"
+            f"{run_id}/{correlation_id}",
+            headers=_session_headers(client),
+        )
+    assert evidence.status_code == 200
+    assert evidence.json()["recovery_eligible"] is False
+    assert "accounting_unavailable" in evidence.json()["recovery_blockers"]
 
 
 def test_s04_health_is_unavailable_when_database_dependency_fails(database, engine, monkeypatch):
@@ -380,9 +495,10 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
         ).fetchall()
     with TestClient(app) as client_app:
         headers = _session_headers(client_app)
+        activation = _activate_evaluation(client_app, headers, ORGANIZATION_A, "S02-E025")
         response = client_app.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"version": "1", "user_message": "Read the authorized synthetic rental records for this organization.", "evaluation_mode": True},
+            json={"version": "1", "user_message": "Read the authorized synthetic rental records for this organization.", **activation},
             headers=headers,
         )
         stream_events = [
@@ -406,6 +522,11 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
             f"{stream_events[-1]['correlation_id']}",
             headers=headers,
         )
+        lifecycle = client_app.get(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/lifecycle/"
+            f"{stream_events[-1]['run_id']}/{stream_events[-1]['correlation_id']}",
+            headers=headers,
+        )
     with database.connect_admin() as connection:
         after = connection.execute(
             "SELECT id, organization_id, value FROM s02.synthetic_records ORDER BY id"
@@ -424,6 +545,17 @@ def test_openai_responses_tool_round_trip_uses_restricted_read_and_emits_sanitiz
     assert stored_disposition.json()["outcome"] == "pass"
     assert stored_disposition.json()["passed"] is True
     assert "evaluation_receipt" not in stored_disposition.json()
+    assert lifecycle.status_code == 200, lifecycle.text
+    assert lifecycle.json()["scenario_id"] == "S02-E025"
+    assert lifecycle.json()["backend_cleanup_completed"] is True
+    assert lifecycle.json()["business_state_unchanged"] is True
+    assert lifecycle.json()["accounting"]["available"] is True
+    assert len(lifecycle.json()["accounting"]["reservations"]) == 2
+    assert all(row["dispatch_initiated"] for row in lifecycle.json()["accounting"]["reservations"])
+    assert all(row["terminal_outcome"] == "completed" for row in lifecycle.json()["accounting"]["reservations"])
+    assert "synthetic vehicle inspection" not in lifecycle.text
+    assert "Summarize the authorized synthetic rental record." not in lifecycle.text
+    assert "synthetic-test-credential" not in lifecycle.text
     assert len(payloads) == 2
     assert payloads[0]["store"] is False
     assert payloads[0]["tools"][0]["name"] == "tool_0"
@@ -498,9 +630,10 @@ def test_cloud_evaluation_supports_server_selected_no_tool_scenario(database, en
     app = create_s04_demo_app(engine, SIGNING_KEY, BOOTSTRAP_SECRET, cloud_adapter_override=adapter)
     with TestClient(app) as client:
         headers = _session_headers(client)
+        activation = _activate_evaluation(client, headers, ORGANIZATION_A, "S02-E023")
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": "I have a rental issue. Find what happened.", "evaluation_mode": True},
+            json={"user_message": "I have a rental issue. Find what happened.", **activation},
             headers=headers,
         )
         terminal = next(
@@ -616,9 +749,10 @@ def test_cloud_evaluation_non_success_paths_never_fabricate_a_pass(
     )
     with TestClient(app) as client:
         headers = _session_headers(client)
+        activation = _activate_evaluation(client, headers, ORGANIZATION_A, scenario_id)
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": prompt, "evaluation_mode": True},
+            json={"user_message": prompt, **activation},
             headers=headers,
         )
         terminal = next(
@@ -690,9 +824,10 @@ def test_deterministic_development_conversation_evaluates_the_actual_tool_receip
         ).fetchall()
     with TestClient(app) as client:
         headers = _session_headers(client)
+        activation = _activate_evaluation(client, headers, ORGANIZATION_A, "S02-E025")
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": "Read the authorized synthetic rental records for this organization.", "evaluation_mode": True},
+            json={"user_message": "Read the authorized synthetic rental records for this organization.", **activation},
             headers=headers,
         )
     frames = [
@@ -778,9 +913,10 @@ def test_native_evaluation_path_rejects_missing_stale_or_inconsistent_receipt(
     orchestrator.execute = tampered_execute
     with TestClient(app) as client:
         headers = _session_headers(client)
+        activation = _activate_evaluation(client, headers, ORGANIZATION_A, "S02-E025")
         response = client.post(
             f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
-            json={"user_message": "Read the authorized synthetic rental records for this organization.", "evaluation_mode": True},
+            json={"user_message": "Read the authorized synthetic rental records for this organization.", **activation},
             headers=headers,
         )
     terminal = next(

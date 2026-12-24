@@ -257,6 +257,42 @@ class DevelopmentCloudSecrets:
                 self._write_budget_state(state)
             return _aggregate_snapshot(state)
 
+    def read_request_lifecycle(self, run_id: UUID, correlation_id: UUID) -> dict[str, Any]:
+        """Read sanitized request accounting without migrating or recovering the ledger."""
+        with self._budget_file_lock():
+            state = self._read_budget_state(migrate=False)
+            if state.get("version") != 2 or not isinstance(state.get("reservations"), list):
+                return {"available": False, "reason": "legacy_unattributed"}
+            rows = []
+            for item in state["reservations"]:
+                if item["run_id"] != str(run_id) or item["correlation_id"] != str(correlation_id):
+                    continue
+                rows.append({
+                    "reservation_id": item["reservation_id"],
+                    "provider_id": item["provider_id"],
+                    "model_id": item["model_id"],
+                    "reserved_input_bytes": item["reserved_input_bytes"],
+                    "reserved_output_tokens": item["reserved_output_tokens"],
+                    "reserved_cost_nano_usd": item["reserved_cost_nano_usd"],
+                    "reservation_timestamp": item["reservation_timestamp"],
+                    "dispatch_initiated": item["dispatch_initiated_at"] is not None,
+                    "dispatch_initiated_at": item["dispatch_initiated_at"],
+                    "terminal_outcome": item["terminal_outcome"],
+                    "terminal_timestamp": item["terminal_timestamp"],
+                    "provider_input_tokens_reported": item["provider_input_tokens"],
+                    "provider_output_tokens_reported": item["provider_output_tokens"],
+                })
+            return {
+                "available": True,
+                "reservations": rows,
+                "remaining_capacity": {
+                    "provider_requests": max(0, MAX_REQUESTS - state["requests_reserved"]),
+                    "input_byte_proxy_units": max(0, MAX_INPUT_TOKEN_PROXY_BYTES - state["input_bytes_reserved"]),
+                    "output_tokens": max(0, MAX_OUTPUT_TOKENS - state["output_tokens_reserved"]),
+                    "estimated_cost_nano_usd": max(0, MAX_ESTIMATED_COST_NANO_USD - state["estimated_cost_nano_usd"]),
+                },
+            }
+
     def reserve(
         self,
         payload: dict[str, Any],
@@ -718,6 +754,40 @@ class CloudRequestBudget:
             return self._store.budget_snapshot()
         with self._memory_lock:
             return _aggregate_snapshot(self._memory)
+
+    def read_request_lifecycle(self, run_id: UUID, correlation_id: UUID) -> dict[str, Any]:
+        if self._store is not None:
+            return self._store.read_request_lifecycle(run_id, correlation_id)
+        with self._memory_lock:
+            return {
+                "available": True,
+                "reservations": [
+                    {
+                        "reservation_id": item["reservation_id"],
+                        "provider_id": item["provider_id"],
+                        "model_id": item["model_id"],
+                        "reserved_input_bytes": item["reserved_input_bytes"],
+                        "reserved_output_tokens": item["reserved_output_tokens"],
+                        "reserved_cost_nano_usd": item["reserved_cost_nano_usd"],
+                        "reservation_timestamp": item["reservation_timestamp"],
+                        "dispatch_initiated": item["dispatch_initiated_at"] is not None,
+                        "dispatch_initiated_at": item["dispatch_initiated_at"],
+                        "terminal_outcome": item["terminal_outcome"],
+                        "terminal_timestamp": item["terminal_timestamp"],
+                        "provider_input_tokens_reported": item["provider_input_tokens"],
+                        "provider_output_tokens_reported": item["provider_output_tokens"],
+                    }
+                    for item in self._memory["reservations"]
+                    if item["run_id"] == str(run_id)
+                    and item["correlation_id"] == str(correlation_id)
+                ],
+                "remaining_capacity": {
+                    "provider_requests": max(0, MAX_REQUESTS - self._memory["requests_reserved"]),
+                    "input_byte_proxy_units": max(0, MAX_INPUT_TOKEN_PROXY_BYTES - self._memory["input_bytes_reserved"]),
+                    "output_tokens": max(0, MAX_OUTPUT_TOKENS - self._memory["output_tokens_reserved"]),
+                    "estimated_cost_nano_usd": max(0, MAX_ESTIMATED_COST_NANO_USD - self._memory["estimated_cost_nano_usd"]),
+                },
+            }
 
 
 def _reserve_in_memory(

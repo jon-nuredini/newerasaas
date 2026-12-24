@@ -6,6 +6,7 @@ import { SettingsDialog } from './components/SettingsDialog';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { useTheme } from './useTheme';
+import type { EvaluationLifecycleEvidence, PreparedDevelopmentEvaluation } from './workspaceApi';
 
 const organizations = [
   { id: '00000000-0000-0000-0000-000000004201', name: 'Northstar Studio', monogram: 'N' },
@@ -19,6 +20,8 @@ export function App() {
   const [developmentWorkspaceOpen, setDevelopmentWorkspaceOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [conversationKey, setConversationKey] = useState(0);
+  const [preparedEvaluation, setPreparedEvaluation] = useState<PreparedDevelopmentEvaluation | null>(null);
+  const [latestLifecycle, setLatestLifecycle] = useState<EvaluationLifecycleEvidence | null>(null);
   const { mode, changeMode } = useTheme();
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
   const previousSettingsOpenRef = useRef(false);
@@ -79,7 +82,11 @@ export function App() {
           organizations={organizations}
           onOrganizationChange={(next) => {
             const nextIndex = organizations.findIndex((item) => item.id === next.id);
-            if (nextIndex >= 0) setOrganizationIndex(nextIndex);
+            if (nextIndex >= 0) {
+              setOrganizationIndex(nextIndex);
+              setLatestLifecycle(null);
+              setPreparedEvaluation(null);
+            }
             showNotice('Workspace context requested. Membership is verified by the backend.');
           }}
           onNewConversation={startConversation}
@@ -89,7 +96,14 @@ export function App() {
         <main className="workspace" id="main-content">
           <div className="home-composition">
             <h1 className="welcome-title">What would you like to work on?</h1>
-          <Composer key={conversationKey} organizationId={organization.id} onNotice={showNotice} />
+          <Composer
+            key={conversationKey}
+            organizationId={organization.id}
+            onNotice={showNotice}
+            preparedEvaluation={preparedEvaluation}
+            onEvaluationConsumed={() => setPreparedEvaluation(null)}
+            onLifecycleAvailable={setLatestLifecycle}
+          />
           </div>
         </main>
       </div>
@@ -100,6 +114,12 @@ export function App() {
           organizationName={organization.name}
           onBack={() => setDevelopmentWorkspaceOpen(false)}
           onCloseComplete={finishSettingsClose}
+          latestLifecycle={latestLifecycle}
+          onStageEvaluation={(evaluation) => {
+            setPreparedEvaluation(evaluation);
+            finishSettingsClose();
+            showNotice(`${evaluation.scenario_id} is staged. Check Cloud routing in the composer before sending.`);
+          }}
         />
       ) : settingsOpen ? (
         <SettingsDialog

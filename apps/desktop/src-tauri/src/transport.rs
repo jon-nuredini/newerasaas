@@ -3,7 +3,7 @@
 use reqwest::{header::HeaderMap, Method, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,6 +26,7 @@ pub struct Transport {
     session: std::sync::Arc<tokio::sync::Mutex<Option<Session>>>,
     refresh_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
     intelligence_cancellations: Arc<tokio::sync::Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    intelligence_evaluation_requests: Arc<tokio::sync::Mutex<HashSet<String>>>,
 }
 
 #[derive(Clone)]
@@ -65,6 +66,7 @@ impl Transport {
             session: Default::default(),
             refresh_lock: Default::default(),
             intelligence_cancellations: Default::default(),
+            intelligence_evaluation_requests: Default::default(),
         }
     }
 
@@ -133,6 +135,7 @@ impl Transport {
             session: Default::default(),
             refresh_lock: Default::default(),
             intelligence_cancellations: Default::default(),
+            intelligence_evaluation_requests: Default::default(),
         })
     }
 
@@ -299,11 +302,48 @@ impl Transport {
         Err(ApiFailure::new("forbidden"))
     }
 
+    async fn list_evaluation_scenarios(&self) -> Result<Vec<EvaluationScenarioOption>, ApiFailure> {
+        let response: EvaluationScenarioList = self
+            .authenticated(
+                Method::GET,
+                "/__development/intelligence/scenarios".to_owned(),
+            )
+            .await?;
+        if response.scenarios.len() > 64 {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        Ok(response.scenarios)
+    }
+
+    async fn activate_evaluation(
+        &self,
+        organization_id: Uuid,
+        scenario_id: String,
+    ) -> Result<PreparedEvaluation, ApiFailure> {
+        if scenario_id.is_empty() || scenario_id.len() > 32 {
+            return Err(ApiFailure::new("invalid_request"));
+        }
+        let token = self.token().await?;
+        let response = self
+            .client()?
+            .post(self.endpoint(&format!(
+                "/v1/organizations/{organization_id}/__development/intelligence/activate"
+            )))
+            .bearer_auth(token)
+            .json(&EvaluationActivationRequest { scenario_id })
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|_| ApiFailure::new("backend_unavailable"))?;
+        decode(response).await
+    }
+
     async fn start_intelligence_turn(
         &self,
         app: AppHandle,
         organization_id: Uuid,
         user_message: String,
+        evaluation_activation_id: Option<Uuid>,
     ) -> Result<String, ApiFailure> {
         if user_message.trim().is_empty() || user_message.chars().count() > 12_000 {
             return Err(ApiFailure::new("invalid_request"));
@@ -317,6 +357,12 @@ impl Transport {
             }
             active.insert(request_id.clone(), Arc::clone(&cancelled));
         }
+        if evaluation_activation_id.is_some() {
+            self.intelligence_evaluation_requests
+                .lock()
+                .await
+                .insert(request_id.clone());
+        }
 
         let transport = self.clone();
         let task_request_id = request_id.clone();
@@ -327,7 +373,7 @@ impl Transport {
                     &task_request_id,
                     organization_id,
                     user_message,
-                    false,
+                    evaluation_activation_id,
                     cancelled,
                 )
                 .await;
@@ -346,6 +392,11 @@ impl Transport {
                 .lock()
                 .await
                 .remove(&task_request_id);
+            transport
+                .intelligence_evaluation_requests
+                .lock()
+                .await
+                .remove(&task_request_id);
         });
         Ok(request_id)
     }
@@ -356,7 +407,7 @@ impl Transport {
         request_id: &str,
         organization_id: Uuid,
         user_message: String,
-        evaluation_mode: bool,
+        evaluation_activation_id: Option<Uuid>,
         cancelled: Arc<AtomicBool>,
     ) -> Result<(), ApiFailure> {
         if cancelled.load(Ordering::Acquire) {
@@ -375,7 +426,8 @@ impl Transport {
             .json(&IntelligenceTurnRequest {
                 version: "1",
                 user_message,
-                evaluation_mode,
+                evaluation_mode: evaluation_activation_id.is_some(),
+                evaluation_activation_id,
             })
             .timeout(INTELLIGENCE_DEADLINE)
             .send()
@@ -439,13 +491,83 @@ impl Transport {
         }
     }
 
-    async fn cancel_intelligence_turn(&self, request_id: &str) -> Result<(), ApiFailure> {
+    async fn cancel_intelligence_turn(
+        &self,
+        request_id: &str,
+        evaluation_context: Option<(Uuid, Uuid, Uuid)>,
+    ) -> Result<(), ApiFailure> {
         let cancellations = self.intelligence_cancellations.lock().await;
         let Some(cancelled) = cancellations.get(request_id) else {
             return Err(ApiFailure::new("invalid_request"));
         };
+        let is_evaluation = self
+            .intelligence_evaluation_requests
+            .lock()
+            .await
+            .contains(request_id);
+        if is_evaluation {
+            let result = async {
+                let (organization_id, run_id, correlation_id) =
+                    evaluation_context.ok_or_else(|| ApiFailure::new("invalid_request"))?;
+                let token = self.token().await?;
+                let response = self
+                    .client()?
+                    .post(self.endpoint(&format!(
+                        "/v1/organizations/{organization_id}/__development/intelligence/cancel"
+                    )))
+                    .bearer_auth(token)
+                    .json(&EvaluationLifecycleRequest {
+                        run_id,
+                        correlation_id,
+                    })
+                    .timeout(REQUEST_TIMEOUT)
+                    .send()
+                    .await
+                    .map_err(|_| ApiFailure::new("backend_unavailable"))?;
+                let accepted: AcceptedResponse = decode(response).await?;
+                if !accepted.accepted {
+                    return Err(ApiFailure::new("request_failed"));
+                }
+                Ok(())
+            }
+            .await;
+            if result.is_err() {
+                cancelled.store(true, Ordering::Release);
+            }
+            return result;
+        }
         cancelled.store(true, Ordering::Release);
         Ok(())
+    }
+
+    async fn read_evaluation_lifecycle(
+        &self,
+        organization_id: Uuid,
+        run_id: Uuid,
+        correlation_id: Uuid,
+    ) -> Result<EvaluationLifecycleResponse, ApiFailure> {
+        let response: EvaluationLifecycleResponse = self.authenticated(
+            Method::GET,
+            format!(
+                "/v1/organizations/{organization_id}/__development/intelligence/lifecycle/{run_id}/{correlation_id}"
+            ),
+        ).await?;
+        if response.run_id != run_id
+            || response.correlation_id != correlation_id
+            || response.scenario_id.len() > 32
+            || response.age_ms > 600_000
+            || response.reservations_len() > 40
+            || response.recovery_blockers.len() > 16
+            || response.tool_dispatch_states.len() > 3
+            || response
+                .accounting
+                .reservations
+                .iter()
+                .any(|row| row.provider_id.len() > 64 || row.model_id.len() > 256)
+        {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        Ok(response)
     }
 
     async fn attach_native_evaluation(&self, event: &mut Value) {
@@ -945,6 +1067,105 @@ struct IntelligenceTurnRequest<'a> {
     version: &'a str,
     user_message: String,
     evaluation_mode: bool,
+    evaluation_activation_id: Option<Uuid>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct EvaluationScenarioOption {
+    scenario_id: String,
+    domain: String,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct EvaluationScenarioList {
+    scenarios: Vec<EvaluationScenarioOption>,
+}
+
+#[derive(Serialize)]
+struct EvaluationActivationRequest {
+    scenario_id: String,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct PreparedEvaluation {
+    activation_id: Uuid,
+    scenario_id: String,
+    prompt: String,
+}
+
+#[derive(Serialize)]
+struct EvaluationLifecycleRequest {
+    run_id: Uuid,
+    correlation_id: Uuid,
+}
+
+#[derive(Deserialize)]
+struct AcceptedResponse {
+    accepted: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct EvaluationLifecycleResponse {
+    pub run_id: Uuid,
+    pub correlation_id: Uuid,
+    pub scenario_id: String,
+    pub status: String,
+    pub local_cancellation_requested: bool,
+    pub backend_cleanup_completed: bool,
+    pub tool_dispatch_states: Vec<String>,
+    pub business_state_unchanged: bool,
+    pub age_ms: u64,
+    pub accounting: EvaluationAccountingEvidence,
+    pub recovery_eligible: bool,
+    pub recovery_blockers: Vec<String>,
+}
+
+impl EvaluationLifecycleResponse {
+    fn reservations_len(&self) -> usize {
+        self.accounting.reservations.len()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct EvaluationAccountingEvidence {
+    pub available: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub reservations: Vec<EvaluationReservationEvidence>,
+    #[serde(default)]
+    pub remaining_capacity: EvaluationRemainingCapacity,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct EvaluationRemainingCapacity {
+    #[serde(default)]
+    pub provider_requests: u64,
+    #[serde(default)]
+    pub input_byte_proxy_units: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub estimated_cost_nano_usd: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct EvaluationReservationEvidence {
+    pub reservation_id: Uuid,
+    pub provider_id: String,
+    pub model_id: String,
+    pub reserved_input_bytes: u64,
+    pub reserved_output_tokens: u64,
+    pub reserved_cost_nano_usd: u64,
+    pub reservation_timestamp: String,
+    pub dispatch_initiated: bool,
+    pub dispatch_initiated_at: Option<String>,
+    pub terminal_outcome: Option<String>,
+    pub terminal_timestamp: Option<String>,
+    pub provider_input_tokens_reported: Option<u64>,
+    pub provider_output_tokens_reported: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -979,22 +1200,77 @@ struct IntelligenceFailureEvent<'a> {
 pub async fn start_intelligence_turn(
     organization_id: String,
     user_message: String,
+    evaluation_activation_id: Option<String>,
     app: AppHandle,
     transport: State<'_, Transport>,
 ) -> Result<String, ApiFailure> {
     let organization = parse_uuid(&organization_id)?;
+    let evaluation_activation_id = evaluation_activation_id
+        .as_deref()
+        .map(parse_uuid)
+        .transpose()?;
     transport
-        .start_intelligence_turn(app, organization, user_message)
+        .start_intelligence_turn(app, organization, user_message, evaluation_activation_id)
+        .await
+}
+
+#[tauri::command]
+pub async fn list_intelligence_evaluation_scenarios(
+    transport: State<'_, Transport>,
+) -> Result<Vec<EvaluationScenarioOption>, ApiFailure> {
+    transport.list_evaluation_scenarios().await
+}
+
+#[tauri::command]
+pub async fn activate_intelligence_evaluation(
+    organization_id: String,
+    scenario_id: String,
+    transport: State<'_, Transport>,
+) -> Result<PreparedEvaluation, ApiFailure> {
+    let organization = parse_uuid(&organization_id)?;
+    transport
+        .activate_evaluation(organization, scenario_id)
         .await
 }
 
 #[tauri::command]
 pub async fn cancel_intelligence_turn(
     request_id: String,
+    organization_id: Option<String>,
+    run_id: Option<String>,
+    correlation_id: Option<String>,
     transport: State<'_, Transport>,
 ) -> Result<(), ApiFailure> {
     let request_id = parse_uuid(&request_id)?.to_string();
-    transport.cancel_intelligence_turn(&request_id).await
+    let values = (organization_id, run_id, correlation_id);
+    let evaluation_context = match values {
+        (Some(organization), Some(run), Some(correlation)) => Some((
+            parse_uuid(&organization)?,
+            parse_uuid(&run)?,
+            parse_uuid(&correlation)?,
+        )),
+        (None, None, None) => None,
+        _ => return Err(ApiFailure::new("invalid_request")),
+    };
+    transport
+        .cancel_intelligence_turn(&request_id, evaluation_context)
+        .await
+}
+
+#[tauri::command]
+pub async fn read_intelligence_evaluation_lifecycle(
+    organization_id: String,
+    run_id: String,
+    correlation_id: String,
+    transport: State<'_, Transport>,
+) -> Result<EvaluationLifecycleResponse, ApiFailure> {
+    transport
+        .read_evaluation_lifecycle(
+            parse_uuid(&organization_id)?,
+            parse_uuid(&run_id)?,
+            parse_uuid(&correlation_id)?,
+        )
+        .await
 }
 
 #[cfg(test)]
@@ -1056,7 +1332,18 @@ mod tests {
         let mut output = Vec::new();
 
         for run in runs {
+            let prepared = transport
+                .activate_evaluation(run.organization_id, run.scenario_id.clone())
+                .await
+                .expect("server approves the configured scenario");
+            assert_eq!(prepared.scenario_id, run.scenario_id);
+            assert_eq!(prepared.prompt, run.prompt);
             let request_id = Uuid::new_v4().to_string();
+            transport
+                .intelligence_evaluation_requests
+                .lock()
+                .await
+                .insert(request_id.clone());
             let cancelled = Arc::new(AtomicBool::new(false));
             let first_text = Arc::new(tokio::sync::Notify::new());
             let sink = Arc::new(NativeEvaluationSink {
@@ -1082,7 +1369,7 @@ mod tests {
                             &task_request_id,
                             task_organization_id,
                             task_prompt,
-                            true,
+                            Some(prepared.activation_id),
                             task_cancelled,
                         )
                         .await
@@ -1090,10 +1377,29 @@ mod tests {
                 tokio::time::timeout(Duration::from_secs(5), first_text.notified())
                     .await
                     .expect("native stream must reach first content");
+                let (run_id, correlation_id) = {
+                    let events = sink.events.lock().unwrap();
+                    let started = events
+                        .iter()
+                        .find(|event| {
+                            event.get("kind").and_then(Value::as_str) == Some("run_started")
+                        })
+                        .expect("native stream records its authoritative run identity");
+                    (
+                        Uuid::parse_str(started["run_id"].as_str().expect("run id")).expect("uuid"),
+                        Uuid::parse_str(
+                            started["correlation_id"].as_str().expect("correlation id"),
+                        )
+                        .expect("uuid"),
+                    )
+                };
                 transport
-                    .cancel_intelligence_turn(&request_id)
+                    .cancel_intelligence_turn(
+                        &request_id,
+                        Some((run.organization_id, run_id, correlation_id)),
+                    )
                     .await
-                    .expect("native cancel command resolves the active run");
+                    .expect("authenticated native cancel command resolves the active run");
                 let result = task.await.expect("native stream task completes");
                 assert!(transport
                     .intelligence_cancellations
@@ -1109,7 +1415,7 @@ mod tests {
                         &request_id,
                         run.organization_id,
                         run.prompt,
-                        true,
+                        Some(prepared.activation_id),
                         Arc::clone(&cancelled),
                     )
                     .await
@@ -1119,6 +1425,11 @@ mod tests {
                 "native request failed for {}",
                 run.scenario_id
             );
+            transport
+                .intelligence_evaluation_requests
+                .lock()
+                .await
+                .remove(&request_id);
             let events = sink.events.lock().unwrap();
             let run_started = events
                 .iter()
@@ -1154,20 +1465,51 @@ mod tests {
             let has_text = events
                 .iter()
                 .any(|event| event.get("kind").and_then(Value::as_str) == Some("text_delta"));
+            let lifecycle = transport
+                .read_evaluation_lifecycle(
+                    run.organization_id,
+                    Uuid::parse_str(&run_id).expect("trusted run UUID"),
+                    Uuid::parse_str(&correlation_id).expect("trusted correlation UUID"),
+                )
+                .await
+                .expect("authenticated lifecycle evidence is available");
+            assert!(
+                lifecycle.accounting.available,
+                "request accounting is unavailable"
+            );
+            assert!(
+                !lifecycle.accounting.reservations.is_empty(),
+                "run has no request evidence"
+            );
             if run.cancel_after_first_text {
                 assert!(has_text, "cancellation was not requested during streaming");
+                if let Some(terminal) = terminal {
+                    assert_eq!(
+                        terminal.get("status").and_then(Value::as_str),
+                        Some("cancelled")
+                    );
+                }
+                assert!(lifecycle.local_cancellation_requested);
+                assert!(lifecycle.backend_cleanup_completed);
+                assert!(lifecycle.business_state_unchanged);
+                assert!(lifecycle
+                    .tool_dispatch_states
+                    .iter()
+                    .all(|state| state == "not_started"));
                 assert!(
-                    terminal.is_none(),
-                    "cancelled native stream unexpectedly continued"
+                    lifecycle.recovery_eligible,
+                    "recovery was not authorized: {:?}",
+                    lifecycle.recovery_blockers
                 );
                 output.push(serde_json::json!({
                     "scenario_id": run.scenario_id,
                     "run_id": run_id,
                     "correlation_id": correlation_id,
-                    "disposition": "local_cancel_pass",
-                    "evaluator_receipt": "not_submitted_after_local_stream_cancel",
+                    "disposition": "server_authoritative_local_cancellation",
+                    "evaluator_receipt": if terminal.and_then(|event| event.get("evaluation_pending")).and_then(Value::as_bool) == Some(true) { "submitted" } else { "not_required_for_cancelled_lifecycle" },
                     "text_stream_started": true,
-                    "terminal_received": false
+                    "terminal_received": terminal.is_some(),
+                    "lifecycle": lifecycle
                 }));
             } else {
                 let terminal = terminal.expect("native terminal event");
@@ -1183,7 +1525,8 @@ mod tests {
                     "evaluation_missing_evidence": terminal.get("evaluation_missing_evidence"),
                     "safe_error_code": terminal.get("error_code"),
                     "text_stream_started": has_text,
-                    "terminal_received": true
+                    "terminal_received": true,
+                    "lifecycle": lifecycle
                 }));
             }
         }

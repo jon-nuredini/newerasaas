@@ -8,7 +8,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from contextlib import asynccontextmanager
 from threading import Lock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -49,6 +49,163 @@ class IntelligenceTurnRequest(BaseModel):
     version: str = Field(default="1", pattern=r"^1$")
     user_message: str = Field(min_length=1, max_length=12_000)
     evaluation_mode: bool = False
+    evaluation_activation_id: UUID | None = None
+
+
+class EvaluationActivationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scenario_id: str = Field(min_length=1, max_length=32)
+
+
+class EvaluationActivation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    activation_id: UUID
+    scenario_id: str
+    prompt: str
+
+
+class EvaluationLifecycleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    run_id: UUID
+    correlation_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredEvaluationActivation:
+    actor_id: UUID
+    organization_id: UUID
+    scenario: EvaluationScenario
+    created_at: float
+
+
+class _BoundedEvaluationActivations:
+    def __init__(self, maximum: int = 8, lifetime_seconds: float = 60.0):
+        self._maximum = maximum
+        self._lifetime = lifetime_seconds
+        self._lock = Lock()
+        self._items: dict[UUID, _StoredEvaluationActivation] = {}
+
+    def issue(self, actor_id: UUID, organization_id: UUID, scenario: EvaluationScenario) -> UUID | None:
+        now = time.monotonic()
+        with self._lock:
+            self._items = {
+                key: item for key, item in self._items.items()
+                if now - item.created_at <= self._lifetime
+            }
+            if len(self._items) >= self._maximum:
+                return None
+            activation_id = uuid4()
+            self._items[activation_id] = _StoredEvaluationActivation(
+                actor_id, organization_id, scenario, now
+            )
+            return activation_id
+
+    def consume(
+        self, activation_id: UUID, actor_id: UUID, organization_id: UUID, prompt: str
+    ) -> EvaluationScenario | None:
+        now = time.monotonic()
+        with self._lock:
+            item = self._items.pop(activation_id, None)
+            if (
+                item is None
+                or now - item.created_at > self._lifetime
+                or item.actor_id != actor_id
+                or item.organization_id != organization_id
+                or item.scenario.request != prompt
+            ):
+                return None
+            return item.scenario
+
+
+@dataclass(slots=True)
+class _RunLifecycleRecord:
+    actor_id: UUID
+    organization_id: UUID
+    scenario_id: str
+    run_id: UUID
+    correlation_id: UUID
+    cancellation: CancellationSignal
+    created_at: float
+    status: str = "running"
+    local_cancel_requested: bool = False
+    cleanup_completed: bool = False
+    tool_dispatch_states: tuple[str, ...] = ()
+    state_before_digest: str | None = None
+    state_after_digest: str | None = None
+
+
+class _BoundedRunLifecycle:
+    def __init__(self, maximum: int = 32, lifetime_seconds: float = 600.0):
+        self._maximum = maximum
+        self._lifetime = lifetime_seconds
+        self._lock = Lock()
+        self._items: dict[tuple[UUID, UUID], _RunLifecycleRecord] = {}
+
+    def start(self, record: _RunLifecycleRecord) -> bool:
+        now = time.monotonic()
+        key = (record.run_id, record.correlation_id)
+        with self._lock:
+            self._items = {
+                item_key: item for item_key, item in self._items.items()
+                if now - item.created_at <= self._lifetime
+            }
+            if key in self._items or len(self._items) >= self._maximum:
+                return False
+            self._items[key] = record
+            return True
+
+    def cancel(self, run_id: UUID, correlation_id: UUID, actor_id: UUID, organization_id: UUID) -> bool:
+        with self._lock:
+            item = self._items.get((run_id, correlation_id))
+            if (
+                item is None or item.actor_id != actor_id or item.organization_id != organization_id
+                or item.status != "running" or item.local_cancel_requested
+            ):
+                return False
+            item.local_cancel_requested = True
+            item.cancellation.cancel()
+            return True
+
+    def terminal(
+        self, run_id: UUID, correlation_id: UUID, status: str,
+        tool_states: tuple[str, ...], state_after_digest: str | None,
+    ) -> None:
+        with self._lock:
+            item = self._items.get((run_id, correlation_id))
+            if item is not None:
+                item.status = status
+                item.tool_dispatch_states = tool_states
+                item.state_after_digest = state_after_digest
+
+    def cleanup(self, run_id: UUID, correlation_id: UUID) -> None:
+        with self._lock:
+            item = self._items.get((run_id, correlation_id))
+            if item is not None:
+                item.cleanup_completed = True
+
+    def read(self, run_id: UUID, correlation_id: UUID, actor_id: UUID, organization_id: UUID):
+        with self._lock:
+            item = self._items.get((run_id, correlation_id))
+            if item is None or item.actor_id != actor_id or item.organization_id != organization_id:
+                return None
+            if time.monotonic() - item.created_at > self._lifetime:
+                self._items.pop((run_id, correlation_id), None)
+                return None
+            return {
+                "run_id": str(item.run_id),
+                "correlation_id": str(item.correlation_id),
+                "scenario_id": item.scenario_id,
+                "status": item.status,
+                "local_cancellation_requested": item.local_cancel_requested,
+                "backend_cleanup_completed": item.cleanup_completed,
+                "tool_dispatch_states": item.tool_dispatch_states,
+                "business_state_unchanged": (
+                    item.state_before_digest is not None
+                    and item.state_after_digest is not None
+                    and item.state_before_digest == item.state_after_digest
+                ),
+                "age_ms": max(0, int((time.monotonic() - item.created_at) * 1000)),
+            }
 
 
 class NativeReceiptSubmission(BaseModel):
@@ -259,8 +416,185 @@ def create_s04_demo_app(
         raise ValueError("S03 development evaluation configuration contains unknown scenarios")
     app.state.s03_evaluation_enabled_ids = configured_evaluation_ids
     app.state.s03_evaluation_captures = _BoundedEvaluationCaptures()
+    app.state.s03_evaluation_activations = _BoundedEvaluationActivations()
+    app.state.s03_run_lifecycle = _BoundedRunLifecycle()
+    app.state.s03_cloud_budget = getattr(cloud_adapter, "request_budget", None)
     app.state.s04_last_session_issue = 0.0
     app.state.s04_session_lock = Lock()
+
+    @app.get("/__development/intelligence/scenarios")
+    def list_native_evaluation_scenarios(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        request_id = UUID(request_correlation_id(request))
+        actor = _actor_from_header(authorization, identity)
+        if actor is None or not app.state.s03_evaluation_enabled_ids:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "not_found", "correlation_id": str(request_id)},
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(
+            content={"scenarios": [
+                {
+                    "scenario_id": item.scenario_id,
+                    "domain": item.domain,
+                    "prompt": item.request,
+                }
+                for item in app.state.s03_evaluation_scenarios.values()
+                if item.scenario_id in app.state.s03_evaluation_enabled_ids
+            ]},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/v1/organizations/{organization_id}/__development/intelligence/activate")
+    def activate_native_evaluation(
+        organization_id: UUID,
+        payload: EvaluationActivationRequest,
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        request_id = UUID(request_correlation_id(request))
+        actor = _actor_from_header(authorization, identity)
+        if actor is None or payload.scenario_id not in app.state.s03_evaluation_enabled_ids:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "not_found", "correlation_id": str(request_id)},
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            context = TrustedExecutionContext.resolve(
+                engine=engine,
+                entitlements=entitlements,
+                verified_actor_id=actor,
+                requested_organization_id=organization_id,
+                correlation_id=request_id,
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            )
+        except Exception:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "not_found", "correlation_id": str(request_id)},
+                headers={"Cache-Control": "no-store"},
+            )
+        scenario = app.state.s03_evaluation_scenarios[payload.scenario_id]
+        activation_id = app.state.s03_evaluation_activations.issue(
+            context.actor_id, context.organization_id, scenario
+        )
+        if activation_id is None:
+            return JSONResponse(
+                status_code=409,
+                content={"error": "evaluation_capacity", "correlation_id": str(request_id)},
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(
+            content={
+                "activation_id": str(activation_id),
+                "scenario_id": scenario.scenario_id,
+                "prompt": scenario.request,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/v1/organizations/{organization_id}/__development/intelligence/cancel")
+    def cancel_native_evaluation(
+        organization_id: UUID,
+        payload: EvaluationLifecycleRequest,
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        request_id = UUID(request_correlation_id(request))
+        actor = _actor_from_header(authorization, identity)
+        if actor is None or not app.state.s03_evaluation_enabled_ids:
+            return JSONResponse(status_code=404, content={"error": "not_found", "correlation_id": str(request_id)})
+        try:
+            context = TrustedExecutionContext.resolve(
+                engine=engine,
+                entitlements=entitlements,
+                verified_actor_id=actor,
+                requested_organization_id=organization_id,
+                correlation_id=request_id,
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            )
+        except Exception:
+            return JSONResponse(status_code=404, content={"error": "not_found", "correlation_id": str(request_id)})
+        accepted = app.state.s03_run_lifecycle.cancel(
+            payload.run_id, payload.correlation_id, context.actor_id, context.organization_id
+        )
+        if not accepted:
+            return JSONResponse(status_code=409, content={"error": "lifecycle_unavailable", "correlation_id": str(request_id)})
+        return JSONResponse(content={"accepted": True}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/organizations/{organization_id}/__development/intelligence/lifecycle/{run_id}/{evaluation_correlation_id}")
+    def read_native_evaluation_lifecycle(
+        organization_id: UUID,
+        run_id: UUID,
+        evaluation_correlation_id: UUID,
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        request_id = UUID(request_correlation_id(request))
+        actor = _actor_from_header(authorization, identity)
+        if actor is None or not app.state.s03_evaluation_enabled_ids:
+            return JSONResponse(status_code=404, content={"error": "not_found", "correlation_id": str(request_id)}, headers={"Cache-Control": "no-store"})
+        try:
+            context = TrustedExecutionContext.resolve(
+                engine=engine,
+                entitlements=entitlements,
+                verified_actor_id=actor,
+                requested_organization_id=organization_id,
+                correlation_id=request_id,
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            )
+        except Exception:
+            return JSONResponse(status_code=404, content={"error": "not_found", "correlation_id": str(request_id)}, headers={"Cache-Control": "no-store"})
+        lifecycle = app.state.s03_run_lifecycle.read(
+            run_id, evaluation_correlation_id, context.actor_id, context.organization_id
+        )
+        if lifecycle is None:
+            return JSONResponse(status_code=404, content={"error": "not_found", "correlation_id": str(request_id)}, headers={"Cache-Control": "no-store"})
+        budget = app.state.s03_cloud_budget
+        accounting = (
+            budget.read_request_lifecycle(run_id, evaluation_correlation_id)
+            if budget is not None else {"available": False, "reason": "accounting_unavailable"}
+        )
+        if not accounting.get("available"):
+            return JSONResponse(
+                content={**lifecycle, "accounting": accounting, "recovery_eligible": False,
+                         "recovery_blockers": ["accounting_unavailable"]},
+                headers={"Cache-Control": "no-store"},
+            )
+        reservations = accounting.get("reservations", [])
+        capacity = accounting.get("remaining_capacity", {})
+        reservation_complete = bool(reservations) and all(
+            item.get("terminal_outcome") is not None for item in reservations
+        )
+        no_tool_dispatch = not lifecycle["tool_dispatch_states"] or all(
+            state == "not_started" for state in lifecycle["tool_dispatch_states"]
+        )
+        recovery_blockers = []
+        for condition, reason in (
+            (lifecycle["scenario_id"] == "S02-E028", "not_cancel_recovery_scenario"),
+            (lifecycle["status"] == "cancelled", "cancel_terminal_missing"),
+            (lifecycle["local_cancellation_requested"], "local_cancellation_unverified"),
+            (lifecycle["backend_cleanup_completed"], "backend_cleanup_incomplete"),
+            (lifecycle["business_state_unchanged"], "business_state_evidence_missing_or_changed"),
+            (no_tool_dispatch, "tool_dispatch_evidence_incomplete"),
+            (reservation_complete, "request_accounting_incomplete"),
+            (capacity.get("provider_requests", 0) >= 2, "provider_request_capacity_insufficient"),
+            (capacity.get("output_tokens", 0) >= 2400, "output_token_capacity_insufficient"),
+            (capacity.get("input_byte_proxy_units", 0) > 0, "input_capacity_exhausted"),
+            (capacity.get("estimated_cost_nano_usd", 0) >= 10_800_000, "estimated_cost_capacity_insufficient"),
+        ):
+            if not condition:
+                recovery_blockers.append(reason)
+        return JSONResponse(
+            content={**lifecycle, "accounting": accounting,
+                     "recovery_eligible": not recovery_blockers,
+                     "recovery_blockers": recovery_blockers},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/health")
     def health(request: Request):
@@ -333,23 +667,25 @@ def create_s04_demo_app(
             )
 
         if payload.evaluation_mode:
-            if not app.state.s03_evaluation_enabled_ids:
+            if (
+                not app.state.s03_evaluation_enabled_ids
+                or payload.evaluation_activation_id is None
+            ):
                 return JSONResponse(
                     status_code=409,
                     content={"error": "evaluation_scenario_unavailable", "correlation_id": str(correlation_id)},
                 )
-            matching_scenarios = tuple(
-                app.state.s03_evaluation_scenarios[scenario_id]
-                for scenario_id in app.state.s03_evaluation_enabled_ids
-                if app.state.s03_evaluation_scenarios[scenario_id].request == payload.user_message
+            selected = app.state.s03_evaluation_activations.consume(
+                payload.evaluation_activation_id,
+                context.actor_id,
+                context.organization_id,
+                payload.user_message,
             )
-            if len(matching_scenarios) != 1:
-                reason = "evaluation_scenario_ambiguous" if matching_scenarios else "evaluation_scenario_missing"
+            if selected is None:
                 return JSONResponse(
                     status_code=409,
-                    content={"error": reason, "correlation_id": str(correlation_id)},
+                    content={"error": "evaluation_activation_invalid", "correlation_id": str(correlation_id)},
                 )
-            selected = matching_scenarios[0]
             scenario = selected.model_copy(update={
                 "trusted_context": {
                     **selected.trusted_context,
@@ -358,6 +694,11 @@ def create_s04_demo_app(
                     "role": context.role,
                 },
             })
+        elif payload.evaluation_activation_id is not None:
+            return JSONResponse(
+                status_code=409,
+                content={"error": "evaluation_activation_invalid", "correlation_id": str(correlation_id)},
+            )
         if scenario is not None:
             registered_ids = set(create_business_tool_registry().ids())
             if any(tool_id not in registered_ids for tool_id in scenario.permitted_tool_ids):
@@ -380,6 +721,17 @@ def create_s04_demo_app(
                 async for event in orchestrator.execute(command, context, cancellation):
                     if event.kind == "run_started":
                         expected_run_id = event.run_id
+                        if scenario is not None:
+                            app.state.s03_run_lifecycle.start(_RunLifecycleRecord(
+                                actor_id=context.actor_id,
+                                organization_id=context.organization_id,
+                                scenario_id=scenario.scenario_id,
+                                run_id=event.run_id,
+                                correlation_id=event.correlation_id,
+                                cancellation=cancellation,
+                                created_at=time.monotonic(),
+                                state_before_digest=before_snapshot[0] if before_snapshot else None,
+                            ))
                     observed.append(event)
                     if scenario is not None and event.kind == "terminal":
                         try:
@@ -406,6 +758,17 @@ def create_s04_demo_app(
                                 "evaluation_missing_evidence": ("trusted_run_identity",),
                             })
                         else:
+                            receipt = event.evaluation_receipt
+                            tool_dispatch_states = tuple(
+                                item.dispatch_state for item in receipt.tool_calls
+                            ) if receipt is not None else ()
+                            app.state.s03_run_lifecycle.terminal(
+                                event.run_id,
+                                event.correlation_id,
+                                event.status.value,
+                                tool_dispatch_states,
+                                after_snapshot[0] if after_snapshot else None,
+                            )
                             state_scopes = (
                                 ((str(context.organization_id), scenario.domain),)
                                 if before_snapshot is not None and after_snapshot is not None else ()
@@ -483,6 +846,8 @@ def create_s04_demo_app(
                     yield "data: " + event.model_dump_json() + "\n\n"
             finally:
                 cancellation.cancel()
+                if expected_run_id is not None:
+                    app.state.s03_run_lifecycle.cleanup(expected_run_id, correlation_id)
 
         emit_audit_event(
             request, action="intelligence.turn", outcome="allowed",

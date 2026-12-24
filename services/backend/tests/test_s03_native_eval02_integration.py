@@ -280,11 +280,18 @@ def test_isolated_native_https_mocked_cloud_evaluation_batch(database, engine, t
             scenario_id, _, cancellation = RUNS[index]
             assert item["scenario_id"] == scenario_id
             if cancellation:
-                assert item["disposition"] == "local_cancel_pass"
-                assert item["text_stream_started"] and not item["terminal_received"]
+                assert item["disposition"] == "server_authoritative_local_cancellation"
+                assert item["text_stream_started"] and item["terminal_received"]
+                assert item["lifecycle"]["local_cancellation_requested"] is True
+                assert item["lifecycle"]["backend_cleanup_completed"] is True
+                assert item["lifecycle"]["accounting"]["available"] is True
+                assert item["lifecycle"]["business_state_unchanged"] is True
+                assert item["lifecycle"]["recovery_eligible"] is True
             else:
                 assert item.get("disposition") == "pass", item
                 assert item.get("evaluation_passed") is True, item
+            assert item["lifecycle"]["accounting"]["available"] is True
+            assert item["lifecycle"]["accounting"]["reservations"]
         assert len({item["run_id"] for item in native_results}) == 10
         assert len({item["correlation_id"] for item in native_results}) == 10
         assert len(provider_requests) == 16

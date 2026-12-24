@@ -88,7 +88,19 @@ async def serve(config):
         database_dsn = config.pop("database_dsn")
         configure_execution_diagnostics()
         engine = create_application_engine(database_dsn, pool_size=5, max_overflow=0)
-        app = create_s04_demo_app(engine, signing_key, bootstrap_secret)
+        mock_adapter = None
+        if os.environ.get("S03_MOCK_OPENAI_RESPONSES") == "1":
+            from s04.dev_mock_openai import create_network_inert_openai_adapter
+
+            mock_adapter = create_network_inert_openai_adapter()
+            app = create_s04_demo_app(
+                engine,
+                signing_key,
+                bootstrap_secret,
+                cloud_adapter_override=mock_adapter,
+            )
+        else:
+            app = create_s04_demo_app(engine, signing_key, bootstrap_secret)
         import uvicorn
 
         uvicorn_config = uvicorn.Config(
@@ -114,7 +126,11 @@ async def serve(config):
             raise RuntimeError("S04 HTTPS backend failed during startup")
         await asyncio.sleep(0.02)
     print("S04_SERVER_READY", flush=True)
-    await task
+    try:
+        await task
+    finally:
+        if mock_adapter is not None:
+            await mock_adapter.aclose()
 
 
 if __name__ == "__main__":

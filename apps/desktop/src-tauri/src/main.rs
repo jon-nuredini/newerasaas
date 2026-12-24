@@ -21,6 +21,9 @@ fn main() {
                 transport::read_record,
                 transport::create_record,
                 transport::check_optional_entitlement,
+                transport::list_intelligence_evaluation_scenarios,
+                transport::activate_intelligence_evaluation,
+                transport::read_intelligence_evaluation_lifecycle,
                 transport::start_intelligence_turn,
                 transport::cancel_intelligence_turn
             ])

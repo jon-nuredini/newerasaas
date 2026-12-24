@@ -4,9 +4,16 @@ import { ArrowUpIcon, ModelIcon, PaperclipIcon } from '../icons';
 import {
   cancelIntelligenceTurn,
   listenIntelligenceEvents,
+  readIntelligenceEvaluationLifecycle,
+  startControlledEvaluationTurn,
   startIntelligenceTurn,
 } from '../workspaceApi';
-import type { IntelligenceEventEnvelope, IntelligenceFailureEnvelope } from '../workspaceApi';
+import type {
+  IntelligenceEventEnvelope,
+  IntelligenceFailureEnvelope,
+  PreparedDevelopmentEvaluation,
+  EvaluationLifecycleEvidence,
+} from '../workspaceApi';
 
 type ConversationMessage = { role: 'user' | 'assistant'; text: string };
 type ConversationSignal = IntelligenceEventEnvelope | IntelligenceFailureEnvelope;
@@ -14,9 +21,15 @@ type ConversationSignal = IntelligenceEventEnvelope | IntelligenceFailureEnvelop
 export function Composer({
   organizationId,
   onNotice,
+  preparedEvaluation,
+  onEvaluationConsumed,
+  onLifecycleAvailable,
 }: {
   organizationId: string;
   onNotice: (message: string) => void;
+  preparedEvaluation?: PreparedDevelopmentEvaluation | null;
+  onEvaluationConsumed?: () => void;
+  onLifecycleAvailable?: (evidence: EvaluationLifecycleEvidence) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -28,6 +41,15 @@ export function Composer({
   const unlistenRef = useRef<(() => void) | null>(null);
   const organizationRef = useRef(organizationId);
   organizationRef.current = organizationId;
+  const evaluationRunRef = useRef(false);
+  const runContextRef = useRef<{ runId: string; correlationId: string } | null>(null);
+  const [evaluationActivationId, setEvaluationActivationId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!preparedEvaluation) return;
+    setDraft(preparedEvaluation.prompt);
+    setEvaluationActivationId(preparedEvaluation.activation_id);
+  }, [preparedEvaluation]);
 
   const resizeTextarea = useCallback(() => {
     const textarea = textareaRef.current;
@@ -50,6 +72,9 @@ export function Composer({
     setMessages([]);
     setDraft('');
     setCloudEnabled(false);
+    setEvaluationActivationId(null);
+    evaluationRunRef.current = false;
+    runContextRef.current = null;
     setActiveRequest(null);
     requestRef.current = null;
     return () => {
@@ -76,6 +101,8 @@ export function Composer({
   const finishRequest = useCallback(() => {
     requestRef.current = null;
     setActiveRequest(null);
+    evaluationRunRef.current = false;
+    runContextRef.current = null;
     unlistenRef.current?.();
     unlistenRef.current = null;
   }, []);
@@ -84,10 +111,41 @@ export function Composer({
     if (signal.request_id !== expectedRequest) return;
     if ('event' in signal) {
       const event = signal.event;
+      runContextRef.current = { runId: event.run_id, correlationId: event.correlation_id };
       if (event.kind === 'text_delta' && typeof event.text === 'string') {
         appendDelta(event.text);
       } else if (event.kind === 'terminal') {
+        const shouldReadLifecycle = evaluationRunRef.current;
+        const runId = event.run_id;
+        const correlationId = event.correlation_id;
         finishRequest();
+        if (shouldReadLifecycle) {
+          const requestedOrganizationId = organizationId;
+          void (async () => {
+            let lastEvidence: EvaluationLifecycleEvidence | null = null;
+            for (const delay of [80, 160, 320]) {
+              await new Promise((resolve) => window.setTimeout(resolve, delay));
+              if (organizationRef.current !== requestedOrganizationId) return;
+              try {
+                const evidence = await readIntelligenceEvaluationLifecycle(
+                  requestedOrganizationId,
+                  runId,
+                  correlationId,
+                );
+                lastEvidence = evidence;
+                if (evidence.backend_cleanup_completed) {
+                  onLifecycleAvailable?.(evidence);
+                  return;
+                }
+              } catch {
+                // The authenticated, read-only lifecycle endpoint may lag stream closure.
+              }
+            }
+            if (lastEvidence && organizationRef.current === requestedOrganizationId) {
+              onLifecycleAvailable?.(lastEvidence);
+            }
+          })();
+        }
         if (event.evaluation_scenario_id) {
           onNotice(event.evaluation_passed === true
             ? `Development evaluation ${event.evaluation_scenario_id}: PASS.`
@@ -138,7 +196,14 @@ export function Composer({
         },
       );
       unlistenRef.current = unlisten;
-      requestId = await startIntelligenceTurn(organizationId, message);
+      requestId = evaluationActivationId
+        ? await startControlledEvaluationTurn(organizationId, message, evaluationActivationId)
+        : await startIntelligenceTurn(organizationId, message);
+      if (evaluationActivationId) {
+        evaluationRunRef.current = true;
+        setEvaluationActivationId(null);
+        onEvaluationConsumed?.();
+      }
       if (organizationRef.current !== requestedOrganizationId) {
         void cancelIntelligenceTurn(requestId).catch(() => undefined);
         unlisten();
@@ -162,6 +227,19 @@ export function Composer({
   function stopResponse() {
     const request = requestRef.current;
     if (!import.meta.env.DEV || !request) return;
+    if (evaluationRunRef.current) {
+      const context = runContextRef.current;
+      if (!context) return;
+      void cancelIntelligenceTurn(request, {
+        organizationId,
+        runId: context.runId,
+        correlationId: context.correlationId,
+      }).catch(() => {
+        finishRequest();
+        onNotice('The evaluation could not confirm cancellation. Recovery remains unavailable.');
+      });
+      return;
+    }
     void cancelIntelligenceTurn(request).catch(() => undefined);
     finishRequest();
   }

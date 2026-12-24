@@ -94,6 +94,11 @@ class OpenAIResponsesAdapter:
     def descriptor(self) -> ModelDescriptor:
         return self._descriptor
 
+    @property
+    def request_budget(self) -> CloudRequestBudget:
+        """Trusted development accounting interface, never exposed to model or frontend."""
+        return self._budget
+
     async def aclose(self) -> None:
         if self._owns_client:
             await self._client.aclose()

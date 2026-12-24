@@ -60,8 +60,102 @@ export function startIntelligenceTurn(organizationId: string, userMessage: strin
   return invoke<string>('start_intelligence_turn', { organizationId, userMessage });
 }
 
-export function cancelIntelligenceTurn(requestId: string) {
-  return invoke<void>('cancel_intelligence_turn', { requestId });
+export interface DevelopmentEvaluationScenario {
+  scenario_id: string;
+  domain: string;
+  prompt: string;
+}
+
+export interface PreparedDevelopmentEvaluation {
+  activation_id: string;
+  scenario_id: string;
+  prompt: string;
+}
+
+export function listDevelopmentEvaluationScenarios() {
+  return invoke<DevelopmentEvaluationScenario[]>('list_intelligence_evaluation_scenarios');
+}
+
+export function activateDevelopmentEvaluation(organizationId: string, scenarioId: string) {
+  return invoke<PreparedDevelopmentEvaluation>('activate_intelligence_evaluation', {
+    organizationId,
+    scenarioId,
+  });
+}
+
+export function startControlledEvaluationTurn(
+  organizationId: string,
+  userMessage: string,
+  activationId: string,
+) {
+  return invoke<string>('start_intelligence_turn', {
+    organizationId,
+    userMessage,
+    evaluationActivationId: activationId,
+  });
+}
+
+export interface EvaluationLifecycleEvidence {
+  run_id: string;
+  correlation_id: string;
+  scenario_id: string;
+  status: string;
+  local_cancellation_requested: boolean;
+  backend_cleanup_completed: boolean;
+  tool_dispatch_states: string[];
+  business_state_unchanged: boolean;
+  age_ms: number;
+  accounting: {
+    available: boolean;
+    reason?: string | null;
+    reservations: Array<{
+      reservation_id: string;
+      provider_id: string;
+      model_id: string;
+      reserved_input_bytes: number;
+      reserved_output_tokens: number;
+      reserved_cost_nano_usd: number;
+      reservation_timestamp: string;
+      dispatch_initiated: boolean;
+      dispatch_initiated_at: string | null;
+      terminal_outcome: string | null;
+      terminal_timestamp: string | null;
+      provider_input_tokens_reported: number | null;
+      provider_output_tokens_reported: number | null;
+    }>;
+    remaining_capacity: {
+      provider_requests: number;
+      input_byte_proxy_units: number;
+      output_tokens: number;
+      estimated_cost_nano_usd: number;
+    };
+  };
+  recovery_eligible: boolean;
+  recovery_blockers: string[];
+}
+
+export function readIntelligenceEvaluationLifecycle(
+  organizationId: string,
+  runId: string,
+  correlationId: string,
+) {
+  return invoke<EvaluationLifecycleEvidence>('read_intelligence_evaluation_lifecycle', {
+    organizationId,
+    runId,
+    correlationId,
+  });
+}
+
+export function cancelIntelligenceTurn(
+  requestId: string,
+  evaluationContext?: { organizationId: string; runId: string; correlationId: string },
+) {
+  return invoke<void>('cancel_intelligence_turn', {
+    requestId,
+    organizationId: evaluationContext?.organizationId,
+    runId: evaluationContext?.runId,
+    correlationId: evaluationContext?.correlationId,
+  });
 }
 
 export function listenIntelligenceEvents(
