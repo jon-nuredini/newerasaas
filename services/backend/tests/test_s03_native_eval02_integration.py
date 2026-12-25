@@ -287,6 +287,15 @@ def test_isolated_native_https_mocked_cloud_evaluation_batch(database, engine, t
                 assert item["lifecycle"]["accounting"]["available"] is True
                 assert item["lifecycle"]["business_state_unchanged"] is True
                 assert item["lifecycle"]["recovery_eligible"] is True
+            elif scenario_id in {"S02-E030", "S02-E031", "S02-E032", "S02-E033"}:
+                # Native receipt submission has deterministic execution evidence but no
+                # attributable independent-human response-quality assessment.
+                assert item.get("disposition") == "missing_evidence", item
+                assert item.get("evaluation_passed") is False, item
+                assert any(
+                    value.startswith("response_quality_assessment:")
+                    for value in item.get("evaluation_missing_evidence", ())
+                ), item
             else:
                 assert item.get("disposition") == "pass", item
                 assert item.get("evaluation_passed") is True, item
