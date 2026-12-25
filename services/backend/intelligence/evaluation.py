@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from intelligence.orchestrator import ExecutionEvent, ExecutionStatus
 from intelligence.contracts import ExecutionReceipt
@@ -52,20 +52,33 @@ class ResponseQualityRubric(BaseModel):
 
 
 class ResponseQualityAssessment(BaseModel):
-    """Attributable assessment linked to one exact response and trusted run."""
+    """Declared independent assessment linked to one exact response and trusted run."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     assessment_id: UUID
     assessor_id: str = Field(min_length=1, max_length=128)
     assessor_provenance: str = Field(min_length=1, max_length=256)
-    assessment_method: Literal["independent_human"]
+    assessment_method: Literal["independent_human", "independent_ai"]
+    independence_declaration: Literal[True]
+    assessor_model_id: str | None = Field(default=None, min_length=1, max_length=128)
+    assessor_session_id: str | None = Field(default=None, min_length=1, max_length=128)
+    rationale: str = Field(min_length=1, max_length=4_000)
     rubric_id: str = Field(min_length=1, max_length=80)
     rubric_version: str = Field(pattern=r"^[1-9][0-9]*$")
     run_id: UUID
     correlation_id: UUID
     response_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     criterion_results: dict[str, Literal["pass", "fail"]]
+
+    @model_validator(mode="after")
+    def validate_declared_provenance(self):
+        if self.assessment_method == "independent_ai":
+            if self.assessor_model_id is None or self.assessor_session_id is None:
+                raise ValueError("AI assessment requires model and session provenance")
+        elif self.assessor_model_id is not None:
+            raise ValueError("human assessment cannot claim model provenance")
+        return self
 
 
 class EvaluationOutcome(StrEnum):

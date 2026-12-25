@@ -134,6 +134,76 @@ export interface EvaluationLifecycleEvidence {
   recovery_blockers: string[];
 }
 
+export interface QualitativeAssessmentCase {
+  scenario_id: string;
+  scenario_version: string;
+  run_id: string;
+  correlation_id: string;
+  actor_id: string;
+  organization_id: string;
+  provider_id: string;
+  model_id: string;
+  request: string;
+  response: string;
+  response_sha256: string;
+  rubric_id: string;
+  rubric_version: string;
+  criteria: string[];
+  deterministic_disposition: {
+    outcome: string;
+    passed: boolean;
+    failed_assertions: string[];
+    missing_evidence: string[];
+  };
+  assessment_window_remaining_ms: number;
+}
+
+export interface QualitativeAssessmentSubmission {
+  assessment_id: string;
+  assessor_id: string;
+  assessor_provenance: string;
+  assessment_method: 'independent_human' | 'independent_ai';
+  independence_declaration: boolean;
+  assessor_model_id: string | null;
+  assessor_session_id: string | null;
+  rationale: string;
+  rubric_id: string;
+  rubric_version: string;
+  run_id: string;
+  correlation_id: string;
+  response_sha256: string;
+  criterion_results: Record<string, 'pass' | 'fail'>;
+}
+
+export interface QualitativeAssessmentResult {
+  scenario_id?: string;
+  run_id?: string;
+  correlation_id?: string;
+  outcome: string;
+  passed: boolean;
+  failed_assertions: string[];
+  missing_evidence: string[];
+  assessment_method?: string;
+  assessor_id?: string;
+  assessor_provenance?: string;
+  assessor_session_id?: string | null;
+  assessor_model_id?: string | null;
+  assessment_id?: string;
+}
+
+export function getQualitativeAssessmentCase(runId: string, correlationId: string) {
+  return invoke<QualitativeAssessmentCase>('get_intelligence_qualitative_assessment_case', {
+    runId,
+    correlationId,
+  });
+}
+
+export function submitQualitativeAssessment(submission: QualitativeAssessmentSubmission) {
+  return invoke<QualitativeAssessmentResult>('submit_intelligence_qualitative_assessment', {
+    submission,
+  });
+}
+
 export function readIntelligenceEvaluationLifecycle(
   organizationId: string,
   runId: string,

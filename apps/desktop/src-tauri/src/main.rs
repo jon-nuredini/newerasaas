@@ -22,6 +22,8 @@ fn main() {
                 transport::create_record,
                 transport::check_optional_entitlement,
                 transport::list_intelligence_evaluation_scenarios,
+                transport::get_intelligence_qualitative_assessment_case,
+                transport::submit_intelligence_qualitative_assessment,
                 transport::activate_intelligence_evaluation,
                 transport::read_intelligence_evaluation_lifecycle,
                 transport::start_intelligence_turn,

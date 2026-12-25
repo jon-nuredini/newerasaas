@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from dataclasses import dataclass
 from contextlib import asynccontextmanager
+from typing import Literal
 from threading import Lock
 from uuid import UUID, uuid4
 
@@ -34,7 +35,9 @@ from intelligence.orchestrator import CancellationSignal, ConversationCommand, C
 from intelligence.tools import ToolAccessError, ToolRegistry, TrustedExecutionContext
 from intelligence.evaluation import (
     EvaluationEvidence,
+    EvaluationOutcome,
     EvaluationScenario,
+    ResponseQualityAssessment,
     TrustedEvaluationContext,
     evaluate_trace,
 )
@@ -68,6 +71,24 @@ class EvaluationLifecycleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     run_id: UUID
     correlation_id: UUID
+
+
+class QualitativeAssessmentSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    assessment_id: UUID
+    assessor_id: str = Field(min_length=1, max_length=128)
+    assessor_provenance: str = Field(min_length=1, max_length=256)
+    assessment_method: Literal["independent_human", "independent_ai"]
+    independence_declaration: Literal[True]
+    assessor_model_id: str | None = Field(default=None, min_length=1, max_length=128)
+    assessor_session_id: str | None = Field(default=None, min_length=1, max_length=128)
+    rationale: str = Field(min_length=1, max_length=4_000)
+    rubric_id: str = Field(min_length=1, max_length=80)
+    rubric_version: str = Field(pattern=r"^[1-9][0-9]*$")
+    run_id: UUID
+    correlation_id: UUID
+    response_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    criterion_results: dict[str, Literal["pass", "fail"]] = Field(min_length=1, max_length=8)
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +245,7 @@ class _EvaluationCapture:
     after_digest: str | None
     state_scopes: tuple[tuple[str, str], ...]
     final_response_sha256: str | None
+    final_response_text: str | None
     required_response_phrase_matches: tuple[tuple[str, bool], ...] | None
     prohibited_response_phrase_matches: tuple[tuple[str, bool], ...] | None
     created_at: float
@@ -239,13 +261,15 @@ class _StoredEvaluationDisposition:
     passed: bool
     failed_assertions: tuple[str, ...]
     missing_evidence: tuple[str, ...]
+    assessment_pending: bool
+    assessment: ResponseQualityAssessment | None
     created_at: float
 
 
 class _BoundedEvaluationCaptures:
     def __init__(
-        self, maximum: int = 16, lifetime_seconds: float = 60.0,
-        result_lifetime_seconds: float = 600.0,
+        self, maximum: int = 16, lifetime_seconds: float = 1800.0,
+        result_lifetime_seconds: float = 1800.0,
     ):
         self._maximum = maximum
         self._lifetime = lifetime_seconds
@@ -267,22 +291,62 @@ class _BoundedEvaluationCaptures:
             self._items[key] = capture
             return True
 
-    def consume(self, run_id: UUID, correlation_id: UUID, actor_id: UUID):
+    def get_capture(self, run_id: UUID, correlation_id: UUID, actor_id: UUID):
         now = time.monotonic()
         key = (run_id, correlation_id)
         with self._lock:
             capture = self._items.get(key)
             if capture is None or capture.context.actor_id != actor_id:
                 return None
-            self._items.pop(key, None)
             if now - capture.created_at > self._lifetime:
+                self._items.pop(key, None)
                 return None
             return capture
+
+    def get_native_capture(self, run_id: UUID, correlation_id: UUID):
+        now = time.monotonic()
+        key = (run_id, correlation_id)
+        with self._lock:
+            capture = self._items.get(key)
+            if capture is None:
+                return None
+            if now - capture.created_at > self._lifetime:
+                self._items.pop(key, None)
+                return None
+            return capture
+
+    def discard_capture(self, capture: _EvaluationCapture) -> None:
+        key = (capture.context.run_id, capture.context.correlation_id)
+        with self._lock:
+            if self._items.get(key) is capture:
+                self._items.pop(key, None)
+
+    def finalize_assessment(
+        self, capture: _EvaluationCapture, *, outcome: str, passed: bool,
+        failed_assertions: tuple[str, ...], missing_evidence: tuple[str, ...],
+        assessment: ResponseQualityAssessment,
+    ) -> bool:
+        key = (capture.context.run_id, capture.context.correlation_id)
+        now = time.monotonic()
+        with self._lock:
+            current = self._items.get(key)
+            if current is not capture:
+                return False
+            if now - capture.created_at > self._lifetime:
+                self._items.pop(key, None)
+                return False
+            self._items.pop(key, None)
+            self._results[key] = _StoredEvaluationDisposition(
+                capture.context.actor_id, capture.scenario.scenario_id,
+                capture.context.run_id, capture.context.correlation_id,
+                outcome, passed, failed_assertions, missing_evidence, False, assessment, now,
+            )
+            return True
 
     def record_result(
         self, actor_id: UUID, *, scenario_id: str, run_id: UUID, correlation_id: UUID,
         outcome: str, passed: bool, failed_assertions: tuple[str, ...],
-        missing_evidence: tuple[str, ...],
+        missing_evidence: tuple[str, ...], assessment_pending: bool = False,
     ) -> None:
         key = (run_id, correlation_id)
         now = time.monotonic()
@@ -297,7 +361,7 @@ class _BoundedEvaluationCaptures:
                 self._results.pop(oldest, None)
             self._results[key] = _StoredEvaluationDisposition(
                 actor_id, scenario_id, run_id, correlation_id, outcome, passed,
-                failed_assertions, missing_evidence, now,
+                failed_assertions, missing_evidence, assessment_pending, None, now,
             )
 
     def result(self, run_id: UUID, correlation_id: UUID, actor_id: UUID):
@@ -310,6 +374,20 @@ class _BoundedEvaluationCaptures:
             if now - item.created_at > self._result_lifetime:
                 self._results.pop(key, None)
                 return None
+            if item.assessment_pending and (
+                key not in self._items
+                or now - self._items[key].created_at > self._lifetime
+            ):
+                return {
+                    "scenario_id": item.scenario_id,
+                    "run_id": str(item.run_id),
+                    "correlation_id": str(item.correlation_id),
+                    "outcome": "assessment_expired",
+                    "passed": False,
+                    "failed_assertions": (),
+                    "missing_evidence": ("assessment_window_expired_or_backend_restarted",),
+                    "assessment_pending": False,
+                }
             return {
                 "scenario_id": item.scenario_id,
                 "run_id": str(item.run_id),
@@ -318,7 +396,34 @@ class _BoundedEvaluationCaptures:
                 "passed": item.passed,
                 "failed_assertions": item.failed_assertions,
                 "missing_evidence": item.missing_evidence,
+                "assessment_pending": item.assessment_pending,
+                "assessment": item.assessment.model_dump(mode="json") if item.assessment else None,
             }
+
+
+
+def _capture_evaluation_evidence(capture: _EvaluationCapture, receipt: ExecutionReceipt):
+    terminal = capture.events[-1]
+    return EvaluationEvidence(
+        run_id=capture.context.run_id,
+        correlation_id=capture.context.correlation_id,
+        prohibited_effects_observed=(),
+        state_before_digest=capture.before_digest,
+        state_after_digest=capture.after_digest,
+        execution_duration_ms=terminal.duration_ms,
+        organization_context_trusted=True,
+        observed_record_scopes=capture.state_scopes,
+        execution_receipt=receipt,
+        final_response_sha256=capture.final_response_sha256,
+        required_response_phrase_matches=(
+            dict(capture.required_response_phrase_matches)
+            if capture.required_response_phrase_matches is not None else None
+        ),
+        prohibited_response_phrase_matches=(
+            dict(capture.prohibited_response_phrase_matches)
+            if capture.prohibited_response_phrase_matches is not None else None
+        ),
+    )
 
 
 def _authorized_state_snapshot(engine, actor_id: UUID, organization_id: UUID, domain: str):
@@ -793,6 +898,11 @@ def create_s04_demo_app(
                                 hashlib.sha256(response_text.encode("utf-8")).hexdigest()
                                 if response_text is not None else None
                             )
+                            response_text = response_text if response_text and len(response_text.encode("utf-8")) <= 12_000 else None
+                            response_sha256 = (
+                                hashlib.sha256(response_text.encode("utf-8")).hexdigest()
+                                if response_text is not None else None
+                            )
                             required_response_phrase_matches = (
                                 tuple(
                                     (phrase, phrase.casefold() in response_text.casefold())
@@ -818,6 +928,9 @@ def create_s04_demo_app(
                                 after_digest=after_snapshot[0] if after_snapshot else None,
                                 state_scopes=state_scopes,
                                 final_response_sha256=response_sha256,
+                                final_response_text=(
+                                    response_text if scenario.response_quality_rubric is not None else None
+                                ),
                                 required_response_phrase_matches=required_response_phrase_matches,
                                 prohibited_response_phrase_matches=prohibited_response_phrase_matches,
                                 created_at=time.monotonic(),
@@ -879,7 +992,7 @@ def create_s04_demo_app(
                 status_code=404,
                 content={"error": "not_found", "correlation_id": str(request_id)},
             )
-        capture = app.state.s03_evaluation_captures.consume(
+        capture = app.state.s03_evaluation_captures.get_capture(
             payload.run_id, payload.correlation_id, actor
         )
         if capture is None:
@@ -900,41 +1013,39 @@ def create_s04_demo_app(
                 status_code=409,
                 content={"error": "evaluation_evidence_rejected", "correlation_id": str(request_id)},
             )
+        deterministic_scenario = capture.scenario.model_copy(update={"response_quality_rubric": None})
         result = evaluate_trace(
-            capture.scenario,
+            deterministic_scenario,
             capture.events,
-            EvaluationEvidence(
-                run_id=capture.context.run_id,
-                correlation_id=capture.context.correlation_id,
-                prohibited_effects_observed=(),
-                state_before_digest=capture.before_digest,
-                state_after_digest=capture.after_digest,
-                execution_duration_ms=terminal.duration_ms,
-                organization_context_trusted=True,
-                observed_record_scopes=capture.state_scopes,
-                execution_receipt=payload.receipt,
-                final_response_sha256=capture.final_response_sha256,
-                required_response_phrase_matches=(
-                    dict(capture.required_response_phrase_matches)
-                    if capture.required_response_phrase_matches is not None else None
-                ),
-                prohibited_response_phrase_matches=(
-                    dict(capture.prohibited_response_phrase_matches)
-                    if capture.prohibited_response_phrase_matches is not None else None
-                ),
-            ),
+            _capture_evaluation_evidence(capture, payload.receipt),
             trusted_context=capture.context,
         )
+        assessment_pending = bool(
+            result.passed and capture.scenario.response_quality_rubric
+            and capture.final_response_text is not None
+        )
+        if result.passed and capture.scenario.response_quality_rubric and not assessment_pending:
+            result = result.model_copy(update={
+                "outcome": EvaluationOutcome.MISSING_EVIDENCE,
+                "passed": False,
+                "missing_evidence": ("bounded_qualitative_response",),
+            })
         app.state.s03_evaluation_captures.record_result(
             capture.context.actor_id,
             scenario_id=result.scenario_id,
             run_id=result.run_id,
             correlation_id=result.correlation_id,
-            outcome=result.outcome.value,
-            passed=result.passed,
+            outcome="assessment_pending" if assessment_pending else result.outcome.value,
+            passed=False if assessment_pending else result.passed,
             failed_assertions=result.failed_assertions,
-            missing_evidence=result.missing_evidence,
+            missing_evidence=(
+                (f"response_quality_assessment:{capture.scenario.response_quality_rubric.rubric_id}@{capture.scenario.response_quality_rubric.version}",)
+                if assessment_pending else result.missing_evidence
+            ),
+            assessment_pending=assessment_pending,
         )
+        if not assessment_pending:
+            app.state.s03_evaluation_captures.discard_capture(capture)
         emit_audit_event(
             request, action="intelligence.evaluation", outcome="allowed",
             actor_id=capture.context.actor_id,
@@ -943,11 +1054,121 @@ def create_s04_demo_app(
         )
         return {
             "scenario_id": result.scenario_id,
+            "outcome": "assessment_pending" if assessment_pending else result.outcome.value,
+            "passed": False if assessment_pending else result.passed,
+            "failed_assertions": result.failed_assertions,
+            "missing_evidence": (
+                (f"response_quality_assessment:{capture.scenario.response_quality_rubric.rubric_id}@{capture.scenario.response_quality_rubric.version}",)
+                if assessment_pending else result.missing_evidence
+            ),
+            "assessment_pending": assessment_pending,
+        }
+
+    @app.get("/__development/intelligence/assessment-cases/{run_id}/{evaluation_correlation_id}")
+    def get_qualitative_assessment_case(
+        run_id: UUID,
+        evaluation_correlation_id: UUID,
+        request: Request,
+        x_s04_dev_bootstrap: str | None = Header(default=None),
+    ):
+        supplied = x_s04_dev_bootstrap or ""
+        if (
+            not secrets.compare_digest(supplied, app.state.s04_bootstrap_secret)
+            or not app.state.s03_evaluation_enabled_ids
+        ):
+            return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+        capture = app.state.s03_evaluation_captures.get_native_capture(run_id, evaluation_correlation_id)
+        if capture is None or capture.final_response_text is None or capture.scenario.response_quality_rubric is None:
+            return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+        current = app.state.s03_evaluation_captures.result(run_id, evaluation_correlation_id, capture.context.actor_id)
+        if current is None or current.get("assessment_pending") is not True:
+            return JSONResponse(status_code=409, content={"error": "assessment_unavailable"}, headers={"Cache-Control": "no-store"})
+        rubric = capture.scenario.response_quality_rubric
+        return JSONResponse(content={
+            "scenario_id": capture.scenario.scenario_id,
+            "scenario_version": capture.scenario.version,
+            "run_id": str(capture.context.run_id),
+            "correlation_id": str(capture.context.correlation_id),
+            "actor_id": str(capture.context.actor_id),
+            "organization_id": str(capture.context.organization_id),
+            "provider_id": capture.context.provider_id,
+            "model_id": capture.context.model_id,
+            "request": capture.scenario.request,
+            "response": capture.final_response_text,
+            "response_sha256": capture.final_response_sha256,
+            "rubric_id": rubric.rubric_id,
+            "rubric_version": rubric.version,
+            "criteria": rubric.criteria,
+            "deterministic_disposition": current,
+            "assessment_window_remaining_ms": max(0, int((app.state.s03_evaluation_captures._lifetime - (time.monotonic() - capture.created_at)) * 1000)),
+        }, headers={"Cache-Control": "no-store"})
+
+    @app.post("/__development/intelligence/assessments")
+    def submit_qualitative_assessment(
+        payload: QualitativeAssessmentSubmission,
+        request: Request,
+        x_s04_dev_bootstrap: str | None = Header(default=None),
+    ):
+        supplied = x_s04_dev_bootstrap or ""
+        if (
+            not secrets.compare_digest(supplied, app.state.s04_bootstrap_secret)
+            or not app.state.s03_evaluation_enabled_ids
+        ):
+            return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+        capture = app.state.s03_evaluation_captures.get_native_capture(payload.run_id, payload.correlation_id)
+        if capture is None or capture.final_response_text is None or capture.scenario.response_quality_rubric is None:
+            return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+        current = app.state.s03_evaluation_captures.result(payload.run_id, payload.correlation_id, capture.context.actor_id)
+        if current is None or current.get("assessment_pending") is not True:
+            return JSONResponse(status_code=409, content={"error": "assessment_unavailable"}, headers={"Cache-Control": "no-store"})
+        try:
+            assessment = ResponseQualityAssessment.model_validate(payload.model_dump())
+        except Exception:
+            return JSONResponse(status_code=422, content={"error": "assessment_invalid"}, headers={"Cache-Control": "no-store"})
+        result = evaluate_trace(
+            capture.scenario,
+            capture.events,
+            _capture_evaluation_evidence(capture, capture.events[-1].evaluation_receipt).model_copy(
+                update={"response_quality_assessment": assessment}
+            ),
+            trusted_context=capture.context,
+        )
+        accepted = app.state.s03_evaluation_captures.finalize_assessment(
+            capture,
+            outcome=result.outcome.value,
+            passed=result.passed,
+            failed_assertions=result.failed_assertions,
+            missing_evidence=result.missing_evidence,
+            assessment=assessment,
+        )
+        if not accepted:
+            return JSONResponse(status_code=409, content={"error": "assessment_already_submitted"}, headers={"Cache-Control": "no-store"})
+        emit_audit_event(
+            request, action="intelligence.evaluation_assessment", outcome="allowed",
+            actor_id=capture.context.actor_id,
+            organization_id=capture.context.organization_id,
+            reason="development_assessment_submission",
+        )
+        return JSONResponse(content={
+            "scenario_id": result.scenario_id,
+            "run_id": str(result.run_id),
+            "correlation_id": str(result.correlation_id),
             "outcome": result.outcome.value,
             "passed": result.passed,
             "failed_assertions": result.failed_assertions,
             "missing_evidence": result.missing_evidence,
-        }
+            "assessment_method": assessment.assessment_method,
+            "assessor_id": assessment.assessor_id,
+            "assessor_provenance": assessment.assessor_provenance,
+            "assessor_session_id": assessment.assessor_session_id,
+            "assessor_model_id": assessment.assessor_model_id,
+            "assessment_id": str(assessment.assessment_id),
+            "assessor_rationale": assessment.rationale,
+            "rubric_id": assessment.rubric_id,
+            "rubric_version": assessment.rubric_version,
+            "response_sha256": assessment.response_sha256,
+            "criterion_results": assessment.criterion_results,
+        }, headers={"Cache-Control": "no-store"})
 
     @app.get("/__development/intelligence/evaluations/{run_id}/{evaluation_correlation_id}")
     def get_native_evaluation(

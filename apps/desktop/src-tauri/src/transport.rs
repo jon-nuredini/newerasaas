@@ -315,6 +315,48 @@ impl Transport {
         Ok(response.scenarios)
     }
 
+    async fn get_qualitative_assessment_case(
+        &self,
+        run_id: Uuid,
+        correlation_id: Uuid,
+    ) -> Result<QualitativeAssessmentCase, ApiFailure> {
+        let bootstrap = self
+            .bootstrap_secret
+            .as_deref()
+            .ok_or_else(|| ApiFailure::new("backend_unavailable"))?;
+        let response = self
+            .client()?
+            .get(self.endpoint(&format!(
+                "/__development/intelligence/assessment-cases/{run_id}/{correlation_id}"
+            )))
+            .header("x-s04-dev-bootstrap", bootstrap)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|_| ApiFailure::new("backend_unavailable"))?;
+        decode(response).await
+    }
+
+    async fn submit_qualitative_assessment(
+        &self,
+        submission: QualitativeAssessmentSubmission,
+    ) -> Result<NativeEvaluationResponse, ApiFailure> {
+        let bootstrap = self
+            .bootstrap_secret
+            .as_deref()
+            .ok_or_else(|| ApiFailure::new("backend_unavailable"))?;
+        let response = self
+            .client()?
+            .post(self.endpoint("/__development/intelligence/assessments"))
+            .header("x-s04-dev-bootstrap", bootstrap)
+            .json(&submission)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|_| ApiFailure::new("backend_unavailable"))?;
+        decode(response).await
+    }
+
     async fn activate_evaluation(
         &self,
         organization_id: Uuid,
@@ -1078,6 +1120,44 @@ pub struct EvaluationScenarioOption {
     prompt: String,
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct QualitativeAssessmentCase {
+    scenario_id: String,
+    scenario_version: String,
+    run_id: Uuid,
+    correlation_id: Uuid,
+    actor_id: Uuid,
+    organization_id: Uuid,
+    provider_id: String,
+    model_id: String,
+    request: String,
+    response: String,
+    response_sha256: String,
+    rubric_id: String,
+    rubric_version: String,
+    criteria: Vec<String>,
+    deterministic_disposition: serde_json::Value,
+    assessment_window_remaining_ms: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct QualitativeAssessmentSubmission {
+    assessment_id: Uuid,
+    assessor_id: String,
+    assessor_provenance: String,
+    assessment_method: String,
+    independence_declaration: bool,
+    assessor_model_id: Option<String>,
+    assessor_session_id: Option<String>,
+    rationale: String,
+    rubric_id: String,
+    rubric_version: String,
+    run_id: Uuid,
+    correlation_id: Uuid,
+    response_sha256: String,
+    criterion_results: HashMap<String, String>,
+}
+
 #[derive(Deserialize)]
 struct EvaluationScenarioList {
     scenarios: Vec<EvaluationScenarioOption>,
@@ -1175,12 +1255,32 @@ struct NativeEvaluationRequest<'a> {
     receipt: &'a Value,
 }
 
-#[derive(Deserialize)]
-struct NativeEvaluationResponse {
+#[derive(Deserialize, Serialize)]
+pub struct NativeEvaluationResponse {
     outcome: String,
     passed: bool,
     failed_assertions: Vec<String>,
     missing_evidence: Vec<String>,
+    #[serde(default)]
+    assessment_pending: bool,
+    #[serde(default)]
+    scenario_id: Option<String>,
+    #[serde(default)]
+    run_id: Option<Uuid>,
+    #[serde(default)]
+    correlation_id: Option<Uuid>,
+    #[serde(default)]
+    assessment_method: Option<String>,
+    #[serde(default)]
+    assessor_id: Option<String>,
+    #[serde(default)]
+    assessor_provenance: Option<String>,
+    #[serde(default)]
+    assessor_session_id: Option<String>,
+    #[serde(default)]
+    assessor_model_id: Option<String>,
+    #[serde(default)]
+    assessment_id: Option<Uuid>,
 }
 
 #[derive(Clone, Serialize)]
@@ -1219,6 +1319,25 @@ pub async fn list_intelligence_evaluation_scenarios(
     transport: State<'_, Transport>,
 ) -> Result<Vec<EvaluationScenarioOption>, ApiFailure> {
     transport.list_evaluation_scenarios().await
+}
+
+#[tauri::command]
+pub async fn get_intelligence_qualitative_assessment_case(
+    run_id: String,
+    correlation_id: String,
+    transport: State<'_, Transport>,
+) -> Result<QualitativeAssessmentCase, ApiFailure> {
+    transport
+        .get_qualitative_assessment_case(parse_uuid(&run_id)?, parse_uuid(&correlation_id)?)
+        .await
+}
+
+#[tauri::command]
+pub async fn submit_intelligence_qualitative_assessment(
+    submission: QualitativeAssessmentSubmission,
+    transport: State<'_, Transport>,
+) -> Result<NativeEvaluationResponse, ApiFailure> {
+    transport.submit_qualitative_assessment(submission).await
 }
 
 #[tauri::command]
@@ -1513,6 +1632,42 @@ mod tests {
                 }));
             } else {
                 let terminal = terminal.expect("native terminal event");
+                let mut qualitative_result = None;
+                if terminal.get("evaluation_outcome").and_then(Value::as_str)
+                    == Some("assessment_pending")
+                {
+                    let assessment_case = transport
+                        .get_qualitative_assessment_case(
+                            Uuid::parse_str(&run_id).expect("run UUID"),
+                            Uuid::parse_str(&correlation_id).expect("correlation UUID"),
+                        )
+                        .await
+                        .expect("review case is authenticated through native transport");
+                    let synthetic_assessment = QualitativeAssessmentSubmission {
+                        assessment_id: Uuid::new_v4(),
+                        assessor_id: "synthetic-review-fixture".to_owned(),
+                        assessor_provenance: "deterministic native rehearsal; not independent review".to_owned(),
+                        assessment_method: "independent_ai".to_owned(),
+                        independence_declaration: true,
+                        assessor_model_id: Some("synthetic-assessor-fixture".to_owned()),
+                        assessor_session_id: Some("native-rehearsal-fixture".to_owned()),
+                        rationale: "Synthetic test input verifies the assessment transport and backend evaluator mechanics only.".to_owned(),
+                        rubric_id: assessment_case.rubric_id.clone(),
+                        rubric_version: assessment_case.rubric_version.clone(),
+                        run_id: assessment_case.run_id,
+                        correlation_id: assessment_case.correlation_id,
+                        response_sha256: assessment_case.response_sha256.clone(),
+                        criterion_results: assessment_case.criteria.iter()
+                            .map(|criterion| (criterion.clone(), "pass".to_owned()))
+                            .collect(),
+                    };
+                    qualitative_result = Some(
+                        transport
+                            .submit_qualitative_assessment(synthetic_assessment)
+                            .await
+                            .expect("backend recomputes deterministic and qualitative result"),
+                    );
+                }
                 output.push(serde_json::json!({
                     "scenario_id": run.scenario_id,
                     "run_id": run_id,
@@ -1523,6 +1678,7 @@ mod tests {
                     "tool_ids": events.iter().filter_map(|event| event.get("tool_id").and_then(Value::as_str)).collect::<Vec<_>>(),
                     "evaluation_failed_assertions": terminal.get("evaluation_failed_assertions"),
                     "evaluation_missing_evidence": terminal.get("evaluation_missing_evidence"),
+                    "synthetic_assessment_mechanics_only": qualitative_result,
                     "safe_error_code": terminal.get("error_code"),
                     "text_stream_started": has_text,
                     "terminal_received": true,

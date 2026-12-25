@@ -774,6 +774,77 @@ textarea:focus:not(:focus-visible) {
   font-size: 11px;
 }
 
+.workspace-assessment {
+  display: grid;
+  gap: 0.7rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.workspace-assessment h3,
+.workspace-assessment p {
+  margin: 0;
+}
+
+.workspace-assessment blockquote {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  border-left: 2px solid var(--border);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workspace-assessment__response {
+  max-height: 13rem;
+  overflow: auto;
+}
+
+.workspace-assessment code {
+  overflow-wrap: anywhere;
+}
+
+.workspace-assessment label,
+.workspace-assessment__criteria label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.workspace-assessment input:not([type="checkbox"], [type="radio"]),
+.workspace-assessment textarea,
+.workspace-assessment select {
+  width: 100%;
+  min-height: 2.2rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  background: var(--surface);
+  font: inherit;
+}
+
+.workspace-assessment__criteria {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.workspace-assessment__criteria legend {
+  padding: 0 0.3rem;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.workspace-assessment__declaration {
+  grid-template-columns: auto 1fr !important;
+  align-items: start;
+}
+
 .material-interactive {
   border: 1px solid color-mix(in srgb, var(--text-primary) 10%, var(--border));
   background: var(--interactive-glass);

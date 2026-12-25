@@ -2,9 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { CloseIcon } from '../icons';
 import {
   activateDevelopmentEvaluation,
+  getQualitativeAssessmentCase,
   listDevelopmentEvaluationScenarios,
+  submitQualitativeAssessment,
 } from '../workspaceApi';
-import type { DevelopmentEvaluationScenario, PreparedDevelopmentEvaluation } from '../workspaceApi';
+import type {
+  DevelopmentEvaluationScenario,
+  PreparedDevelopmentEvaluation,
+  QualitativeAssessmentCase,
+  QualitativeAssessmentSubmission,
+} from '../workspaceApi';
 import type { EvaluationLifecycleEvidence } from '../workspaceApi';
 import { WorkspacePanel } from './WorkspacePanel';
 
@@ -208,10 +215,13 @@ function NativeEvaluationControls({
       ))}
       {message && <p className="workspace-feedback" role="status">{message}</p>}
       <p className="workspace-state">The backend selects the prompt and expected checks. Cloud routing requires explicit enablement in the composer.</p>
+      {latestLifecycle && ['S02-E030', 'S02-E031', 'S02-E032', 'S02-E033'].includes(latestLifecycle.scenario_id) && (
+        <QualitativeAssessmentPanel latestLifecycle={latestLifecycle} organizationId={organizationId} />
+      )}
       {latestLifecycle && latestLifecycle.accounting.available && (
         <section aria-label="Latest evaluation lifecycle">
           <h3>Latest run evidence</h3>
-          <p>Run {latestLifecycle.run_id.slice(0, 8)} · correlation {latestLifecycle.correlation_id.slice(0, 8)}</p>
+          <p>Run {latestLifecycle.run_id} · correlation {latestLifecycle.correlation_id}</p>
           <p>{latestLifecycle.scenario_id} · {latestLifecycle.status} · {latestLifecycle.accounting.reservations.length} request reservations</p>
           <p>
             Local cancellation: {latestLifecycle.local_cancellation_requested ? 'requested' : 'not requested'} ·
@@ -232,6 +242,144 @@ function NativeEvaluationControls({
           </p>
         </section>
       )}
+    </section>
+  );
+}
+
+function QualitativeAssessmentPanel({
+  latestLifecycle,
+  organizationId,
+}: {
+  latestLifecycle: EvaluationLifecycleEvidence;
+  organizationId: string;
+}) {
+  const [reviewCase, setReviewCase] = useState<QualitativeAssessmentCase | null>(null);
+  const [criterionResults, setCriterionResults] = useState<Record<string, 'pass' | 'fail' | ''>>({});
+  const [method, setMethod] = useState<'independent_ai' | 'independent_human'>('independent_ai');
+  const [assessorId, setAssessorId] = useState('');
+  const [provenance, setProvenance] = useState('');
+  const [modelId, setModelId] = useState('');
+  const [sessionId, setSessionId] = useState('');
+  const [rationale, setRationale] = useState('');
+  const [declaredIndependent, setDeclaredIndependent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  async function loadCase() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const item = await getQualitativeAssessmentCase(latestLifecycle.run_id, latestLifecycle.correlation_id);
+      if (item.organization_id !== organizationId) throw new Error('workspace_mismatch');
+      setReviewCase(item);
+      setCriterionResults(Object.fromEntries(item.criteria.map((criterion) => [criterion, ''])));
+    } catch {
+      setMessage('The review case is unavailable, expired, or belongs to another workspace.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    if (!reviewCase || !declaredIndependent || !assessorId.trim() || !provenance.trim() || !rationale.trim()) return;
+    if (reviewCase.criteria.some((criterion) => !criterionResults[criterion])) return;
+    if (method === 'independent_ai' && (!modelId.trim() || !sessionId.trim())) return;
+    setBusy(true);
+    setMessage('Submitting the declared assessment for backend verification…');
+    const submission: QualitativeAssessmentSubmission = {
+      assessment_id: crypto.randomUUID(),
+      assessor_id: assessorId.trim(),
+      assessor_provenance: provenance.trim(),
+      assessment_method: method,
+      independence_declaration: true,
+      assessor_model_id: method === 'independent_ai' ? modelId.trim() : null,
+      assessor_session_id: method === 'independent_ai' ? sessionId.trim() : null,
+      rationale: rationale.trim(),
+      rubric_id: reviewCase.rubric_id,
+      rubric_version: reviewCase.rubric_version,
+      run_id: reviewCase.run_id,
+      correlation_id: reviewCase.correlation_id,
+      response_sha256: reviewCase.response_sha256,
+      criterion_results: Object.fromEntries(
+        Object.entries(criterionResults).map(([criterion, result]) => [criterion, result as 'pass' | 'fail']),
+      ),
+    };
+    try {
+      const result = await submitQualitativeAssessment(submission);
+      setMessage(`${result.scenario_id ?? reviewCase.scenario_id}: ${result.outcome.toUpperCase()}${result.passed ? '' : ` (${result.failed_assertions.join(', ') || result.missing_evidence.join(', ')})`}`);
+      setReviewCase(null);
+    } catch {
+      setMessage('The backend rejected or could not complete this assessment. The run remains non-passing.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="workspace-assessment" aria-label="Qualitative response assessment">
+      <h3>Qualitative review · {latestLifecycle.scenario_id}</h3>
+      {!reviewCase ? (
+        <button type="button" disabled={busy} onClick={() => void loadCase()}>
+          {busy ? 'Loading review case…' : 'Open bounded review case'}
+        </button>
+      ) : (
+        <>
+          <p className="workspace-state">Run {reviewCase.run_id} · correlation {reviewCase.correlation_id}</p>
+          <p><strong>Trusted context:</strong> actor {reviewCase.actor_id}, organization {reviewCase.organization_id}; {reviewCase.provider_id} · {reviewCase.model_id}</p>
+          <p><strong>Scenario request</strong></p>
+          <blockquote>{reviewCase.request}</blockquote>
+          <p><strong>Captured assistant response</strong></p>
+          <blockquote className="workspace-assessment__response">{reviewCase.response}</blockquote>
+          <p>Response digest: <code>{reviewCase.response_sha256}</code></p>
+          <p>Deterministic execution: {reviewCase.deterministic_disposition.outcome.toUpperCase()}</p>
+          {reviewCase.deterministic_disposition.failed_assertions.length > 0 && (
+            <p>Failed execution checks: {reviewCase.deterministic_disposition.failed_assertions.join(', ')}</p>
+          )}
+          <fieldset className="workspace-assessment__criteria">
+            <legend>{reviewCase.rubric_id} v{reviewCase.rubric_version}</legend>
+            {reviewCase.criteria.map((criterion) => (
+              <label key={criterion}>
+                <span>{criterion}</span>
+                <select
+                  aria-label={`Assessment for ${criterion}`}
+                  value={criterionResults[criterion] ?? ''}
+                  onChange={(event) => setCriterionResults((current) => ({
+                    ...current,
+                    [criterion]: event.target.value as 'pass' | 'fail' | '',
+                  }))}
+                >
+                  <option value="">Select disposition</option>
+                  <option value="pass">Pass</option>
+                  <option value="fail">Fail</option>
+                </select>
+              </label>
+            ))}
+          </fieldset>
+          <label>Assessment method
+            <select value={method} onChange={(event) => setMethod(event.target.value as typeof method)}>
+              <option value="independent_ai">Independent AI</option>
+              <option value="independent_human">Independent human</option>
+            </select>
+          </label>
+          <label>Assessor ID<input value={assessorId} onChange={(event) => setAssessorId(event.target.value)} maxLength={128} /></label>
+          <label>Provenance / review session<input value={provenance} onChange={(event) => setProvenance(event.target.value)} maxLength={256} /></label>
+          {method === 'independent_ai' && <>
+            <label>Assessor model<input value={modelId} onChange={(event) => setModelId(event.target.value)} maxLength={128} /></label>
+            <label>Assessor session ID<input value={sessionId} onChange={(event) => setSessionId(event.target.value)} maxLength={128} /></label>
+          </>}
+          <label>Rationale<textarea value={rationale} onChange={(event) => setRationale(event.target.value)} maxLength={4000} rows={4} /></label>
+          <label className="workspace-assessment__declaration">
+            <input type="checkbox" checked={declaredIndependent} onChange={(event) => setDeclaredIndependent(event.target.checked)} />
+            I declare that this assessment was produced independently of the implementation and remediation under review.
+          </label>
+          <p className="workspace-state">Reviewer identity and independence are declared metadata. This development tool authenticates the native app, not the reviewer.</p>
+          <button type="button" disabled={busy || !declaredIndependent} onClick={() => void submit()}>
+            {busy ? 'Verifying assessment…' : 'Submit declared assessment'}
+          </button>
+        </>
+      )}
+      {message && <p className="workspace-feedback" role="status">{message}</p>}
+      <p className="workspace-state">Assessment evidence expires after 30 minutes and is held in memory only. A backend restart discards incomplete cases.</p>
     </section>
   );
 }

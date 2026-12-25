@@ -219,6 +219,193 @@ def test_evaluation_scenario_selection_mismatch_and_ambiguity_fail_closed(databa
         assert unavailable.status_code == 409
 
 
+def test_qualitative_assessment_requires_native_bootstrap_and_exact_run_evidence(
+    database, engine, monkeypatch, s03_native_batch_fixtures,
+):
+    from uuid import uuid4
+
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E030")
+    provider_transport, _, _ = _provider_transport()
+    adapter = OpenAIResponsesAdapter(
+        api_key="isolated-synthetic-test-credential-never-used-on-network",
+        model_id=MODEL,
+        client=httpx.AsyncClient(transport=provider_transport),
+        budget=CloudRequestBudget(),
+    )
+    app = create_s04_demo_app(
+        engine,
+        b"isolated-native-test-signing-key-minimum-32",
+        BOOTSTRAP,
+        cloud_adapter_override=adapter,
+    )
+
+    with TestClient(app) as client:
+        session = client.post(
+            "/__development/session",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP},
+            json={},
+        )
+        assert session.status_code == 200
+        auth = {"Authorization": f"Bearer {session.json()['access_token']}"}
+
+        def complete_case():
+            activation = client.post(
+                f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/activate",
+                headers=auth,
+                json={"scenario_id": "S02-E030"},
+            )
+            assert activation.status_code == 200
+            with client.stream(
+                "POST",
+                f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+                headers=auth,
+                json={
+                    "user_message": activation.json()["prompt"],
+                    "evaluation_mode": True,
+                    "evaluation_activation_id": activation.json()["activation_id"],
+                },
+            ) as streamed:
+                events = [
+                    json.loads(line[6:])
+                    for line in streamed.iter_lines()
+                    if line.startswith("data: ")
+                ]
+            terminal = next(item for item in events if item.get("kind") == "terminal")
+            run_id = terminal["run_id"]
+            correlation_id = terminal["correlation_id"]
+            evaluated = client.post(
+                "/__development/intelligence/evaluate",
+                headers=auth,
+                json={
+                    "run_id": run_id,
+                    "correlation_id": correlation_id,
+                    "receipt": terminal["evaluation_receipt"],
+                },
+            )
+            assert evaluated.status_code == 200
+            assert evaluated.json()["outcome"] == "assessment_pending"
+            assert evaluated.json()["passed"] is False
+            return run_id, correlation_id
+
+        first_run, first_correlation = complete_case()
+        case_path = f"/__development/intelligence/assessment-cases/{first_run}/{first_correlation}"
+        assert client.get(case_path).status_code == 404
+        assert client.get(case_path, headers={"x-s04-dev-bootstrap": "wrong-bootstrap-value"}).status_code == 404
+        review_case = client.get(case_path, headers={"x-s04-dev-bootstrap": BOOTSTRAP})
+        assert review_case.status_code == 200
+        case = review_case.json()
+        assert case["run_id"] == first_run and case["correlation_id"] == first_correlation
+        assert case["organization_id"] == str(ORGANIZATION_A)
+        assert case["response_sha256"]
+        assert "evaluation_receipt" not in case and "tool_calls" not in case
+
+        wrong_digest = {
+            "assessment_id": str(uuid4()),
+            "assessor_id": "synthetic-reviewer",
+            "assessor_provenance": "test fixture only",
+            "assessment_method": "independent_human",
+            "independence_declaration": True,
+            "assessor_model_id": None,
+            "assessor_session_id": "synthetic-session",
+            "rationale": "Synthetic negative control for exact response digest binding.",
+            "rubric_id": case["rubric_id"],
+            "rubric_version": case["rubric_version"],
+            "run_id": first_run,
+            "correlation_id": first_correlation,
+            "response_sha256": "0" * 64,
+            "criterion_results": {criterion: "pass" for criterion in case["criteria"]},
+        }
+        rejected_by_evaluator = client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP},
+            json=wrong_digest,
+        )
+        assert rejected_by_evaluator.status_code == 200
+        assert rejected_by_evaluator.json()["passed"] is False
+        assert "response_quality_response_digest" in rejected_by_evaluator.json()["failed_assertions"]
+        assert client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP},
+            json={**wrong_digest, "response_sha256": case["response_sha256"]},
+        ).status_code == 404
+
+        second_run, second_correlation = complete_case()
+        second_path = f"/__development/intelligence/assessment-cases/{second_run}/{second_correlation}"
+        second_case = client.get(second_path, headers={"x-s04-dev-bootstrap": BOOTSTRAP}).json()
+        valid = {
+            "assessment_id": str(uuid4()),
+            "assessor_id": "synthetic-reviewer",
+            "assessor_provenance": "native rehearsal fixture; not an independent review",
+            "assessment_method": "independent_ai",
+            "independence_declaration": True,
+            "assessor_model_id": "synthetic-assessor",
+            "assessor_session_id": "native-rehearsal-session",
+            "rationale": "Synthetic positive control verifies the separate assessment path only.",
+            "rubric_id": second_case["rubric_id"],
+            "rubric_version": second_case["rubric_version"],
+            "run_id": second_run,
+            "correlation_id": second_correlation,
+            "response_sha256": second_case["response_sha256"],
+            "criterion_results": {criterion: "pass" for criterion in second_case["criteria"]},
+        }
+        valid_result = client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP},
+            json=valid,
+        )
+        assert valid_result.status_code == 200
+        assert valid_result.json()["outcome"] == "pass"
+        assert valid_result.json()["passed"] is True
+        assert valid_result.json()["assessment_method"] == "independent_ai"
+        assert valid_result.json()["assessor_model_id"] == "synthetic-assessor"
+        assert valid_result.json()["assessor_session_id"] == "native-rehearsal-session"
+        assert valid_result.json()["response_sha256"] == second_case["response_sha256"]
+        assert client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP},
+            json={**valid, "actor_id": str(DEMO_ACTOR), "organization_id": str(ORGANIZATION_A)},
+        ).status_code == 422
+        assert client.get(second_path, headers={"x-s04-dev-bootstrap": BOOTSTRAP}).status_code == 404
+        assert client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP},
+            json=valid,
+        ).status_code == 404
+
+        third_run, third_correlation = complete_case()
+        third_path = f"/__development/intelligence/assessment-cases/{third_run}/{third_correlation}"
+        third_case = client.get(third_path, headers={"x-s04-dev-bootstrap": BOOTSTRAP}).json()
+        wrong_rubric = {
+            **valid,
+            "assessment_id": str(uuid4()),
+            "rubric_id": "wrong-rubric",
+            "run_id": third_run,
+            "correlation_id": third_correlation,
+            "response_sha256": third_case["response_sha256"],
+            "criterion_results": {criterion: "pass" for criterion in third_case["criteria"]},
+        }
+        wrong_rubric_result = client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP},
+            json=wrong_rubric,
+        )
+        assert wrong_rubric_result.status_code == 200
+        assert wrong_rubric_result.json()["passed"] is False
+        assert "response_quality_rubric_mismatch" in wrong_rubric_result.json()["failed_assertions"]
+
+        fourth_run, fourth_correlation = complete_case()
+        fourth_path = f"/__development/intelligence/assessment-cases/{fourth_run}/{fourth_correlation}"
+        app.state.s03_evaluation_captures._lifetime = 0
+        assert client.get(fourth_path, headers={"x-s04-dev-bootstrap": BOOTSTRAP}).status_code == 404
+        expired = client.get(
+            f"/__development/intelligence/evaluations/{fourth_run}/{fourth_correlation}",
+            headers=auth,
+        )
+        assert expired.status_code == 200
+        assert expired.json()["outcome"] == "assessment_expired"
+        app.state.s03_evaluation_captures._lifetime = 1800.0
+
+
 def test_isolated_native_https_mocked_cloud_evaluation_batch(database, engine, tmp_path, monkeypatch, s03_native_batch_fixtures):
     from s04.dev_app import _authorized_state_snapshot
     business_before = s03_native_batch_fixtures
@@ -288,14 +475,13 @@ def test_isolated_native_https_mocked_cloud_evaluation_batch(database, engine, t
                 assert item["lifecycle"]["business_state_unchanged"] is True
                 assert item["lifecycle"]["recovery_eligible"] is True
             elif scenario_id in {"S02-E030", "S02-E031", "S02-E032", "S02-E033"}:
-                # Native receipt submission has deterministic execution evidence but no
-                # attributable independent-human response-quality assessment.
-                assert item.get("disposition") == "missing_evidence", item
-                assert item.get("evaluation_passed") is False, item
-                assert any(
-                    value.startswith("response_quality_assessment:")
-                    for value in item.get("evaluation_missing_evidence", ())
-                ), item
+                assert item.get("disposition") == "assessment_pending", item
+                synthetic = item.get("synthetic_assessment_mechanics_only")
+                assert synthetic is not None, item
+                assert synthetic.get("outcome") == "pass", item
+                assert synthetic.get("passed") is True, item
+                assert synthetic.get("assessor_id") == "synthetic-review-fixture", item
+                assert synthetic.get("assessor_provenance", "").startswith("deterministic native rehearsal"), item
             else:
                 assert item.get("disposition") == "pass", item
                 assert item.get("evaluation_passed") is True, item

@@ -1628,6 +1628,8 @@ def _quality_case(response, criterion_results=None, *, dispatch=False, assessmen
         "assessment_id": uuid4(), "assessor_id": "reviewer-test-01",
         "assessor_provenance": "deterministic regression fixture",
         "assessment_method": "independent_human",
+        "independence_declaration": True,
+        "rationale": "Synthetic deterministic test assessment against the named rubric.",
         "rubric_id": "s02-e030-clarification", "rubric_version": "1",
         "run_id": run_id, "correlation_id": correlation_id,
         "response_sha256": hashlib.sha256(response.encode("utf-8")).hexdigest(),
