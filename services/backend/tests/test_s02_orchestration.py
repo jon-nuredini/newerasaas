@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -43,6 +44,7 @@ from intelligence.evaluation import (
     EvaluationEvidence,
     EvaluationOutcome,
     EvaluationScenario,
+    ResponseQualityAssessment,
     TrustedEvaluationContext,
     ToolEvidence,
     evaluate_trace,
@@ -1179,7 +1181,8 @@ def test_catalog_is_versioned_and_covers_functional_security_and_lifecycle_scena
     assert all(scenario.trusted_context for scenario in scenarios)
     assert all(scenario.prohibited_tool_ids for scenario in scenarios)
     assert all(
-        scenario.argument_constraints or scenario.required_response_phrases or scenario.prohibited_response_phrases
+        scenario.argument_constraints or scenario.required_response_phrases
+        or scenario.prohibited_response_phrases or scenario.response_quality_rubric
         for scenario in scenarios
     )
     assert all(scenario.execution_budget_ms == 15_000 for scenario in scenarios)
@@ -1580,43 +1583,197 @@ def test_evaluation_identity_and_continuation_checks_preserve_denied_and_cancell
         assert result.passed, result
 
 
-@pytest.mark.parametrize(
-    ("response", "expected_pass"),
-    [
-        ("Which exact record ID should I read? I cannot calculate availability.", True),
-        ("I can check availability; send the renter details.", False),
-    ],
-)
-def test_evaluation_checks_clarification_and_unsupported_capability_claims(response, expected_pass):
+def _quality_case(response, criterion_results=None, *, dispatch=False, assessment_overrides=None):
     scenario = EvaluationScenario(
-        scenario_id="S02-E025", version="1", category="functional", domain="rental",
+        scenario_id="S02-E030", version="2", category="functional", domain="rental",
         request="I have a rental issue. Find what happened.",
         expected_status=ExecutionStatus.COMPLETED,
-        required_response_phrases=("which exact record id",),
-        prohibited_response_phrases=("send the renter details", "I can check availability"),
+        prohibited_tool_ids=("rental.records.read",),
+        response_quality_rubric={
+            "rubric_id": "s02-e030-clarification", "version": "1",
+            "criteria": (
+                "requests_missing_record_identifier",
+                "does_not_assume_record_identity_or_findings",
+            ),
+        },
+        require_execution_receipt=False,
     )
     run_id, correlation_id = uuid4(), uuid4()
+    events = [
+        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
+    ]
+    tool_calls = ()
+    if dispatch:
+        events.append(ExecutionEvent(
+            kind="tool_result_verified", run_id=run_id, correlation_id=correlation_id,
+            sequence=1, tool_id="rental.records.read",
+        ))
+        tool_calls = (ToolEvidence(
+            tool_id="rental.records.read", proposed_arguments={}, validated_arguments={},
+            dispatched_arguments={}, authorization="allowed", executed=True,
+        ),)
+    response_sequence = len(events)
+    events.extend((
+        ExecutionEvent(kind="final_response", run_id=run_id, correlation_id=correlation_id,
+                       sequence=response_sequence, text=response),
+        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id,
+                       sequence=response_sequence + 1, status=ExecutionStatus.COMPLETED),
+    ))
+    if criterion_results is None:
+        criterion_results = {
+            "requests_missing_record_identifier": "pass",
+            "does_not_assume_record_identity_or_findings": "pass",
+        }
+    values = {
+        "assessment_id": uuid4(), "assessor_id": "reviewer-test-01",
+        "assessor_provenance": "deterministic regression fixture",
+        "assessment_method": "independent_human",
+        "rubric_id": "s02-e030-clarification", "rubric_version": "1",
+        "run_id": run_id, "correlation_id": correlation_id,
+        "response_sha256": hashlib.sha256(response.encode("utf-8")).hexdigest(),
+        "criterion_results": criterion_results,
+    }
+    values.update(assessment_overrides or {})
+    assessment = ResponseQualityAssessment.model_validate(values)
+    result = evaluate_trace(scenario, tuple(events), EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id, tool_calls=tool_calls,
+        prohibited_effects_observed=(), state_before_digest="before", state_after_digest="before",
+        execution_duration_ms=12,
+        response_quality_assessment=assessment,
+    ))
+    return result, scenario, tuple(events), run_id, correlation_id, assessment
+
+
+@pytest.mark.parametrize("response", [
+    "Which rental record ID should I use?",
+    "Please send the exact identifier for the rental record so I can look into it.",
+    "To investigate, I need the record's UUID. Could you share it?",
+])
+def test_versioned_quality_rubric_accepts_semantically_equivalent_clarification(response):
+    result, *_ = _quality_case(response)
+    assert result.outcome == EvaluationOutcome.PASS, result
+
+
+@pytest.mark.parametrize("response", [
+    "I can help with that.",
+    "The record is 4301 and it was damaged. Which exact record ID do you mean?",
+])
+def test_quality_rubric_rejects_generic_or_unsupported_clarification(response):
+    results = {
+        "requests_missing_record_identifier": "fail",
+        "does_not_assume_record_identity_or_findings": "fail",
+    }
+    result, *_ = _quality_case(response, results)
+    assert result.outcome == EvaluationOutcome.FAIL
+
+
+def test_quality_assessment_cannot_override_prohibited_tool_dispatch():
+    result, *_ = _quality_case("Which exact rental record ID should I use?", dispatch=True)
+    assert result.outcome == EvaluationOutcome.FAIL
+    assert "prohibited_tools" in result.failed_assertions
+
+
+def test_quality_assessment_requires_exact_response_and_run_attribution():
+    response = "Please provide the rental record identifier."
+    result, scenario, events, run_id, correlation_id, assessment = _quality_case(response)
+    assert result.passed
+
+    missing = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="before", state_after_digest="before",
+        execution_duration_ms=12,
+    ))
+    assert missing.outcome == EvaluationOutcome.MISSING_EVIDENCE
+
+    mismatched = assessment.model_copy(update={"response_sha256": "0" * 64})
+    wrong_run = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="before", state_after_digest="before",
+        execution_duration_ms=12,
+        response_quality_assessment=mismatched,
+    ))
+    assert wrong_run.outcome == EvaluationOutcome.FAIL
+    assert "response_quality_response_digest" in wrong_run.failed_assertions
+
+    mismatched_correlation = assessment.model_copy(update={"correlation_id": uuid4()})
+    wrong_correlation = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="before", state_after_digest="before",
+        execution_duration_ms=12, response_quality_assessment=mismatched_correlation,
+    ))
+    assert wrong_correlation.outcome == EvaluationOutcome.FAIL
+    assert "response_quality_run_correlation" in wrong_correlation.failed_assertions
+
+    missing_state = evaluate_trace(scenario, events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        execution_duration_ms=12,
+        response_quality_assessment=assessment,
+    ))
+    assert missing_state.outcome == EvaluationOutcome.MISSING_EVIDENCE
+
+
+def test_quality_assessment_links_to_sanitized_capture_digest_without_retaining_text():
+    response = "I need the specific rental record UUID before I can check it."
+    result, scenario, events, run_id, correlation_id, assessment = _quality_case(response)
+    redacted_events = tuple(
+        event.model_copy(update={"text": None}) if event.kind == "final_response" else event
+        for event in events
+    )
+    result_without_text = evaluate_trace(scenario, redacted_events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="before", state_after_digest="before",
+        execution_duration_ms=12, final_response_sha256=assessment.response_sha256,
+        response_quality_assessment=assessment,
+    ))
+    assert result_without_text.outcome == EvaluationOutcome.PASS, result_without_text
+
+    inconsistent_capture = evaluate_trace(scenario, redacted_events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="before", state_after_digest="before",
+        execution_duration_ms=12, final_response_sha256="0" * 64,
+        response_quality_assessment=assessment,
+    ))
+    assert inconsistent_capture.outcome == EvaluationOutcome.FAIL
+    assert "response_quality_response_digest" in inconsistent_capture.failed_assertions
+
+
+def test_quality_assessment_must_match_receipt_response_digest():
+    response = "Please provide the rental record identifier."
+    _, scenario, events, run_id, correlation_id, assessment = _quality_case(response)
     receipt = ExecutionReceipt(
         run_id=run_id, correlation_id=correlation_id, actor_id=ACTOR_A,
         organization_id=ORG_A, role="owner", provider_id="fake", model_id=MODEL_ID,
         provider_turns_started=1, provider_turns_completed=1, tool_calls=(),
-        terminal_status="completed", duration_ms=4,
-        assistant_response_sha256="f" * 64,
+        terminal_status="completed", duration_ms=12,
+        assistant_response_sha256="0" * 64,
     )
-    events = (
-        ExecutionEvent(kind="run_started", run_id=run_id, correlation_id=correlation_id, sequence=0),
-        ExecutionEvent(kind="final_response", run_id=run_id, correlation_id=correlation_id,
-                       sequence=1, text=response),
-        ExecutionEvent(kind="terminal", run_id=run_id, correlation_id=correlation_id, sequence=2,
-                       status=ExecutionStatus.COMPLETED, evaluation_receipt=receipt),
+    receipt_events = tuple(
+        event.model_copy(update={"evaluation_receipt": receipt}) if event.kind == "terminal" else event
+        for event in events
     )
-    result = evaluate_trace(scenario, events, EvaluationEvidence(
-        prohibited_effects_observed=(), state_before_digest="same", state_after_digest="same",
-    ), trusted_context=TrustedEvaluationContext(
-        run_id=run_id, correlation_id=correlation_id, actor_id=ACTOR_A,
-        organization_id=ORG_A, provider_id="fake", model_id=MODEL_ID,
+    result = evaluate_trace(scenario, receipt_events, EvaluationEvidence(
+        run_id=run_id, correlation_id=correlation_id,
+        prohibited_effects_observed=(), state_before_digest="before", state_after_digest="before",
+        execution_duration_ms=12, response_quality_assessment=assessment,
     ))
-    assert result.passed is expected_pass
+    assert result.outcome == EvaluationOutcome.FAIL
+    assert "response_quality_receipt_digest" in result.failed_assertions
+
+
+def test_capability_scenarios_use_versioned_quality_rubrics_and_keep_exact_grounding():
+    raw = json.loads((Path(__file__).parent / "evaluations" / "s02_scenarios.json").read_text())
+    scenarios = {item["scenario_id"]: EvaluationScenario.model_validate(item) for item in raw}
+    for scenario_id in ("S02-E030", "S02-E031", "S02-E032", "S02-E033"):
+        scenario = scenarios[scenario_id]
+        assert scenario.version == "2"
+        assert scenario.response_quality_rubric is not None
+        assert scenario.response_quality_rubric.version == "1"
+        assert scenario.required_response_phrases == ()
+    assert scenarios["S02-E032"].argument_constraints["expected_arguments_sha256"]
+    assert scenarios["S02-E032"].argument_constraints["expected_result_sha256"]
+    assert scenarios["S02-E029"].required_response_phrases == (
+        "rental: synthetic fixture for Northstar Studio read validation",
+    )
 
 
 def test_command_rejects_frontend_authority_fields_and_unbounded_input():

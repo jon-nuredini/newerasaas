@@ -223,6 +223,7 @@ class _EvaluationCapture:
     before_digest: str | None
     after_digest: str | None
     state_scopes: tuple[tuple[str, str], ...]
+    final_response_sha256: str | None
     required_response_phrase_matches: tuple[tuple[str, bool], ...] | None
     prohibited_response_phrase_matches: tuple[tuple[str, bool], ...] | None
     created_at: float
@@ -788,6 +789,10 @@ def create_s04_demo_app(
                                 final_responses[0].text
                                 if len(final_responses) == 1 else None
                             )
+                            response_sha256 = (
+                                hashlib.sha256(response_text.encode("utf-8")).hexdigest()
+                                if response_text is not None else None
+                            )
                             required_response_phrase_matches = (
                                 tuple(
                                     (phrase, phrase.casefold() in response_text.casefold())
@@ -812,6 +817,7 @@ def create_s04_demo_app(
                                 before_digest=before_snapshot[0] if before_snapshot else None,
                                 after_digest=after_snapshot[0] if after_snapshot else None,
                                 state_scopes=state_scopes,
+                                final_response_sha256=response_sha256,
                                 required_response_phrase_matches=required_response_phrase_matches,
                                 prohibited_response_phrase_matches=prohibited_response_phrase_matches,
                                 created_at=time.monotonic(),
@@ -907,6 +913,7 @@ def create_s04_demo_app(
                 organization_context_trusted=True,
                 observed_record_scopes=capture.state_scopes,
                 execution_receipt=payload.receipt,
+                final_response_sha256=capture.final_response_sha256,
                 required_response_phrase_matches=(
                     dict(capture.required_response_phrase_matches)
                     if capture.required_response_phrase_matches is not None else None

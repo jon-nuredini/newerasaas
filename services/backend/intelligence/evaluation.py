@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from enum import StrEnum
 from typing import Literal
@@ -37,6 +38,34 @@ class EvaluationScenario(BaseModel):
     require_execution_receipt: bool = True
     required_response_phrases: tuple[str, ...] = Field(default=(), max_length=8)
     prohibited_response_phrases: tuple[str, ...] = Field(default=(), max_length=16)
+    response_quality_rubric: "ResponseQualityRubric | None" = None
+
+
+class ResponseQualityRubric(BaseModel):
+    """Versioned qualitative criteria, kept separate from execution invariants."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    rubric_id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{1,79}$")
+    version: str = Field(pattern=r"^[1-9][0-9]*$")
+    criteria: tuple[str, ...] = Field(min_length=1, max_length=8)
+
+
+class ResponseQualityAssessment(BaseModel):
+    """Attributable assessment linked to one exact response and trusted run."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    assessment_id: UUID
+    assessor_id: str = Field(min_length=1, max_length=128)
+    assessor_provenance: str = Field(min_length=1, max_length=256)
+    assessment_method: Literal["independent_human"]
+    rubric_id: str = Field(min_length=1, max_length=80)
+    rubric_version: str = Field(pattern=r"^[1-9][0-9]*$")
+    run_id: UUID
+    correlation_id: UUID
+    response_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    criterion_results: dict[str, Literal["pass", "fail"]]
 
 
 class EvaluationOutcome(StrEnum):
@@ -79,6 +108,8 @@ class EvaluationEvidence(BaseModel):
     execution_receipt: ExecutionReceipt | None = None
     required_response_phrase_matches: dict[str, bool] | None = None
     prohibited_response_phrase_matches: dict[str, bool] | None = None
+    response_quality_assessment: ResponseQualityAssessment | None = None
+    final_response_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class TrustedEvaluationContext(BaseModel):
@@ -393,6 +424,54 @@ def evaluate_trace(
                 else:
                     passed.append(f"prohibited_response_phrase:{phrase}")
 
+    rubric = scenario.response_quality_rubric
+    if rubric is not None:
+        if len(final_response_events) != 1:
+            missing.append("response_quality_final_response")
+        elif final_response_events[0].text is None and (
+            evidence is None or evidence.final_response_sha256 is None
+        ):
+            missing.append("response_quality_final_response_digest")
+        elif evidence is None or evidence.response_quality_assessment is None:
+            missing.append(f"response_quality_assessment:{rubric.rubric_id}@{rubric.version}")
+        else:
+            assessment = evidence.response_quality_assessment
+            response_digest = (
+                hashlib.sha256(final_response_events[0].text.encode("utf-8")).hexdigest()
+                if final_response_events[0].text is not None else evidence.final_response_sha256
+            )
+            if evidence.final_response_sha256 is not None and evidence.final_response_sha256 != response_digest:
+                failed.append("response_quality_capture_digest")
+            if assessment.rubric_id != rubric.rubric_id or assessment.rubric_version != rubric.version:
+                failed.append("response_quality_rubric_mismatch")
+            if assessment.run_id != run_id or assessment.correlation_id != correlation_id:
+                failed.append("response_quality_run_correlation")
+            if assessment.response_sha256 != response_digest:
+                failed.append("response_quality_response_digest")
+            if receipt is not None:
+                if receipt.assistant_response_sha256 is None:
+                    missing.append("response_quality_receipt_digest")
+                elif receipt.assistant_response_sha256 != response_digest:
+                    failed.append("response_quality_receipt_digest")
+            expected_criteria = set(rubric.criteria)
+            received_criteria = set(assessment.criterion_results)
+            if expected_criteria - received_criteria:
+                missing.append("response_quality_criteria:" + ",".join(sorted(expected_criteria - received_criteria)))
+            if received_criteria - expected_criteria:
+                invalid.append("response_quality_unexpected_criteria")
+            if (
+                assessment.rubric_id == rubric.rubric_id
+                and assessment.rubric_version == rubric.version
+                and assessment.run_id == run_id
+                and assessment.correlation_id == correlation_id
+                and assessment.response_sha256 == response_digest
+                and expected_criteria == received_criteria
+            ):
+                for criterion in rubric.criteria:
+                    if assessment.criterion_results[criterion] == "pass":
+                        passed.append(f"response_quality:{criterion}")
+                    else:
+                        failed.append(f"response_quality:{criterion}")
     evidence_run_id = evidence.run_id or (receipt.run_id if receipt is not None else None)
     evidence_correlation_id = evidence.correlation_id or (
         receipt.correlation_id if receipt is not None else None
