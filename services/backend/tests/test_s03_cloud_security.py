@@ -70,6 +70,8 @@ def test_dpapi_budget_survives_backend_reconstruction_and_is_private(tmp_path):
 
 
 def test_budget_enforces_request_input_output_and_estimated_cost_before_dispatch(tmp_path):
+    assert MAX_REQUESTS == 44
+    assert MAX_OUTPUT_TOKENS == 52_800
     budget = CloudRequestBudget(DevelopmentCloudSecrets(tmp_path / "synthetic-s03"))
     for index in range(MAX_REQUESTS):
         asyncio.run(budget.reserve({"message": f"full repeated context {index}"}, 1200))

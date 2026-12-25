@@ -146,9 +146,9 @@ def test_cross_process_budget_reservations_remain_atomic(tmp_path):
     queue.close()
     queue.join_thread()
 
-    assert results.count("reserved") == 5
-    assert results.count("rejected") == 5
-    assert CloudRequestBudget(DevelopmentCloudSecrets(root)).snapshot()["requests_reserved"] == 40
+    assert results.count("reserved") == 9
+    assert results.count("rejected") == 1
+    assert CloudRequestBudget(DevelopmentCloudSecrets(root)).snapshot()["requests_reserved"] == 44
 
 
 @pytest.mark.skipif(os.name != "nt", reason="persistent accounting uses user-scoped Windows DPAPI")
