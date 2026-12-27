@@ -703,6 +703,8 @@ For future diagnostics, native transport now preserves only the three safe conve
 
 Focused validation: targeted native E030 probe `1 passed`; Composer tests `6 passed`; frontend production build passed; pinned Rust tests `21 passed, 2 ignored`. The existing warning is Starlette's `httpx` deprecation notice. The full S03 matrix was not repeated. Persistent provider accounting remains at the last verified pre-probe snapshot recorded above; the disposable aggregate-only probe consumed one synthetic request, not a persistent request. The live trial denominator remains unreconciled against the 27 ceiling because the failed submission's trial-slot disposition was never recorded. Do not claim remaining trial slots. At the last verified persistent snapshot, request headroom was 11; no task action consumed it. Any renewed live E030 attempt requires separate founder authorization, and the cumulative trial accounting must first account for the blocked submission conservatively.
 
+The scoped diagnostic source/test and evidence candidate `6f435254678f90dcba7aa112a90feaad4ceb883d` was published to `codex/p02-intelligence`. Exact-revision hosted CI run `52166271289` completed successfully across PostgreSQL security, Windows checks, and Linux desktop. This CI validates the diagnostic correction and existing required lanes; it does not resolve the historical live failure or independently approve S03.
+
 
 ### Publication CI and restored runtime - 2026-12-27
 

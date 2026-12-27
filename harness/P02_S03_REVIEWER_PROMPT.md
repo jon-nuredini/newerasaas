@@ -237,6 +237,10 @@ Before dispatch verify current ledger, ordinary trusted runtime, fixtures, actor
 
 Preserve the historical live E030 FAIL and all previous results. The original E029 mismatch, B10 uncertainty, and earlier nonqualifying E028 attempts remain history. Do not begin E029 unless current E028 recovery eligibility is authoritatively true. Do not treat uncertain remote provider termination as local cancellation failure or proof of no charge.
 
+### Scoped diagnostic follow-up
+
+Current source/test candidate: `6f435254678f90dcba7aa112a90feaad4ceb883d`. Exact-revision hosted CI run `52166271289` completed successfully on PostgreSQL security, Windows checks, and Linux desktop. Review the safe failure-category allowlist and generic handling of unknown values. The historical E030 root cause remains unresolved because the full original run/correlation identity and backend failure details were not retained. The targeted mocked reproduction is implementation-session evidence, not independent review or live-provider evidence.
+
 
 ## Final live attempt disposition - 2026-12-27
 
