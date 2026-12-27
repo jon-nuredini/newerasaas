@@ -354,3 +354,17 @@ The founder authorized only E030 retest, E031, E032, E033, E028, and conditional
 The EV-01 scoped independent assessment evidence is present and hashed `b3632506b6ed32e633696d4d7e641e3c7c6c64d4ecd1f4a9372f41c2a7231191`. It is aligned with source `920bcfb0eafb42523af6233db6aa4b0161d73e06` and CI `52113941971`. Its APPROVE is limited to the development assessor workflow. Four independent qualitative mock results are durably summarized in the validation report with full UUID attribution, response digests, rubric versions, and mock-only boundaries. They are not evidence of live model behavior. A separate qualitative assessor is available. For each live rubric-bearing case the actual case must be assessed, authenticated submission must truthfully represent the author and submitter, and final backend disposition must be retrieved before the next scenario. If that distinction cannot be represented safely by the existing form, stop before provider dispatch.
 
 The read-only ledger snapshot and remaining capacity are in the validation report. No accounting mutation, credential inspection, or provider request occurred at this gate. Preserve the exact limits and all historical uncertainty.
+
+
+## Final live evaluation stop - E030 native submission - 2026-12-27
+
+The founder-authorized live batch stopped on its first E030 retest. Native Composer returned safe reference `46f8fb21`, with no assistant text or evaluator receipt. Cloud was turned off immediately. The post-attempt persistent budget remained 33 / 73,155 / 39,600 / USD 0.23306625 / 15,439 / 1,241 and its file hash matched the preflight hash. No new reservation or dispatch-initiation record exists, so no provider dispatch is evidenced. Full run/correlation identity, response-quality assessment, and terminal evaluator receipt are unavailable. Do not classify this as model quality, infer root cause, or claim a before/after business-state hash. E031-E033, E028 and E029 were not run. No retry is authorized by this directive.
+
+Read-only preflight independently confirmed restricted Northstar owner access to rental fixture `...4303` and agency fixture `...4305`, while Cedarline foreign fixture `...4302` was invisible under RLS. This does not substitute for native tool execution evidence. The last successful native boundary was server-approved scenario staging; the failure boundary after Composer submit is undetermined. Final disposition is BLOCKED pending separate authorization for non-billable diagnosis.
+
+
+### Publication CI and restored runtime - 2026-12-27
+
+The preflight/evaluation-authorization documentation revision `d6a8dcbe13eb848f6578724889e74ad6cded3008` completed exact-revision hosted CI run `52159712681` successfully. Windows checks, Linux desktop, and PostgreSQL security jobs all concluded success. The source/test baseline `920bcfb0eafb42523af6233db6aa4b0161d73e06` remains unchanged with source CI `52113941971` passing. This later documentation-only stop record is scoped to S03 evidence and governance files.
+
+After stopping the controlled session, the ordinary development supervisor was restarted with Cloud and evaluation activation variables absent. Exactly one native Foundation window is visible. The conversation home is clean, the composer is empty, Cloud is off, backend status is connected, HMR is listening on 1420, and the PostgreSQL 17.12 service remains available on 5434. No unrelated processes or databases were stopped or modified.

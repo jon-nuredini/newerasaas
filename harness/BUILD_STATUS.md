@@ -125,3 +125,15 @@ Source/test fixture preflight commit: `165e6ee361f1d56a89df064f14f457510d3c1374`
 ### 2026-12-27 final controlled live evaluation authorization
 
 Founder authorization is recorded for E030 retest, E031, E032, E033, E028, then E029 only after verified recovery eligibility. Trial allowance is 27; other cumulative ceilings remain unchanged. EV-01 independent APPROVE evidence is verified as aligned with source `920bcfb0eafb42523af6233db6aa4b0161d73e06` and CI `52113941971`, but the verdict is limited to the mock development assessment workflow. The sanitized evidence SHA-256 and four mock run/correlation/rubric records are in `P02_S03_VALIDATION_REPORT.md`. Ledger preflight matched the prior snapshot with 11 requests, 13,200 output tokens, and USD 0.76693375 available. No live request or accounting mutation is recorded at preflight. S03 remains unaccepted pending the authorized live batch and complete evidence.
+
+
+### 2026-12-27 final controlled live evaluation stop
+
+The live batch stopped after one E030 native Composer submission returned safe reference `46f8fb21`; no assistant response or authoritative evaluator result was produced. Cloud was disabled immediately. No new request reservation or dispatch record was added to the persistent ledger. All later scenarios were NOT RUN. No retry is authorized. The exact failure boundary is undetermined; S03 remains BLOCKED and unaccepted pending separately authorized non-billable diagnosis.
+
+
+### Publication CI and restored runtime - 2026-12-27
+
+The preflight/evaluation-authorization documentation revision `d6a8dcbe13eb848f6578724889e74ad6cded3008` completed exact-revision hosted CI run `52159712681` successfully. Windows checks, Linux desktop, and PostgreSQL security jobs all concluded success. The source/test baseline `920bcfb0eafb42523af6233db6aa4b0161d73e06` remains unchanged with source CI `52113941971` passing. This later documentation-only stop record is scoped to S03 evidence and governance files.
+
+After stopping the controlled session, the ordinary development supervisor was restarted with Cloud and evaluation activation variables absent. Exactly one native Foundation window is visible. The conversation home is clean, the composer is empty, Cloud is off, backend status is connected, HMR is listening on 1420, and the PostgreSQL 17.12 service remains available on 5434. No unrelated processes or databases were stopped or modified.

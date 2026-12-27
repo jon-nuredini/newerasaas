@@ -252,3 +252,15 @@ The founder authorized the six-scenario sequence E030, E031, E032, E033, E028, t
 The independent EV-01 approval evidence is SHA-256 `b3632506b6ed32e633696d4d7e641e3c7c6c64d4ecd1f4a9372f41c2a7231191`, aligned to source `920bcfb0eafb42523af6233db6aa4b0161d73e06` and CI `52113941971`. Its reviewer and four completed mock assessments are described in the S03 validation report. This approval applies to the reviewed development assessment workflow only, not S03 or live evaluation.
 
 The sanitized ledger check remained at 33 / 73,155 / 39,600 / USD 0.23306625 / 15,439 / 1,241, with 11 requests, 226,845 input proxy units, 13,200 output tokens, and USD 0.76693375 available. No credential value was inspected and no ledger value was changed. Live evaluation remains subject to complete native and assessor preflight.
+
+
+## 2026-12-27 final controlled live evaluation stop
+
+One native E030 retest submission on the approved live model configuration returned safe incomplete-response reference `46f8fb21`. No response or evaluator receipt was available. Cloud was disabled immediately; E031-E033, E028 and E029 were not run. Read-only accounting remained 33 / 73,155 / 39,600 / USD 0.23306625 / 15,439 / 1,241 with 28 prospective records and the prior file hash unchanged. No new provider reservation or dispatch is evidenced. No retry is authorized by this directive. The exact failing boundary and root cause are undetermined; do not call this a model-quality result or claim a before/after state hash. S03 remains unaccepted and BLOCKED.
+
+
+### Publication CI and restored runtime - 2026-12-27
+
+The preflight/evaluation-authorization documentation revision `d6a8dcbe13eb848f6578724889e74ad6cded3008` completed exact-revision hosted CI run `52159712681` successfully. Windows checks, Linux desktop, and PostgreSQL security jobs all concluded success. The source/test baseline `920bcfb0eafb42523af6233db6aa4b0161d73e06` remains unchanged with source CI `52113941971` passing. This later documentation-only stop record is scoped to S03 evidence and governance files.
+
+After stopping the controlled session, the ordinary development supervisor was restarted with Cloud and evaluation activation variables absent. Exactly one native Foundation window is visible. The conversation home is clean, the composer is empty, Cloud is off, backend status is connected, HMR is listening on 1420, and the PostgreSQL 17.12 service remains available on 5434. No unrelated processes or databases were stopped or modified.
