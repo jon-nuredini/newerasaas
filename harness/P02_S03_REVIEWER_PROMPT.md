@@ -241,6 +241,10 @@ Preserve the historical live E030 FAIL and all previous results. The original E0
 
 Current source/test candidate: `6f435254678f90dcba7aa112a90feaad4ceb883d`. Exact-revision hosted CI run `52166271289` completed successfully on PostgreSQL security, Windows checks, and Linux desktop. Review the safe failure-category allowlist and generic handling of unknown values. The historical E030 root cause remains unresolved because the full original run/correlation identity and backend failure details were not retained. The targeted mocked reproduction is implementation-session evidence, not independent review or live-provider evidence.
 
+### Focused prototype-safe lookup re-verification
+
+Review source correction `c6a70b3bb8b4b3f147c9395936c457c294650123`. Confirm `Object.hasOwn()` gates lookup, inherited property names cannot become rendered messages, every recognized category retains its existing message, unknown codes remain generic, correlation-prefix behavior is unchanged, and no raw provider or exception detail is exposed. Inspect the rendered Composer regression tests and exact-revision CI when available. This correction is unrelated to and does not resolve historical E030 root cause `46f8fb21`.
+
 
 ## Final live attempt disposition - 2026-12-27
 

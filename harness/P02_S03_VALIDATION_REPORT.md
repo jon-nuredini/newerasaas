@@ -705,6 +705,14 @@ Focused validation: targeted native E030 probe `1 passed`; Composer tests `6 pas
 
 The scoped diagnostic source/test and evidence candidate `6f435254678f90dcba7aa112a90feaad4ceb883d` was published to `codex/p02-intelligence`. Exact-revision hosted CI run `52166271289` completed successfully across PostgreSQL security, Windows checks, and Linux desktop. This CI validates the diagnostic correction and existing required lanes; it does not resolve the historical live failure or independently approve S03.
 
+### Focused diagnostic lookup correction - 2026-12-27
+
+An independent review of source `6f435254678f90dcba7aa112a90feaad4ceb883d` returned REQUIRE CHANGES for a low-severity prototype lookup defect. `SAFE_FAILURE_MESSAGES` is an ordinary object, so direct indexing could resolve inherited names (`constructor`, `toString`, `__proto__`) as display content. Before correction, rendered Composer regression tests reproduced all three unintended notices. The correction uses `Object.hasOwn()` before lookup; these names and an ordinary unknown code now render the generic safe notice. All nine explicitly recognized codes retain their existing notice text and correlation-prefix behavior. No raw provider or exception detail is displayed.
+
+The prospective failure-capture procedure is to retain, in the existing restricted diagnostic evidence path, the full correlation UUID, a bounded failure stage, terminal/receipt availability, and only an allowlisted safe category. For unknown incoming values, capture the classification `unrecognized`, not the raw code. Do not capture prompts, provider payloads, credentials, headers, business records, or exception strings. This is a procedure for future evidence capture and does not add a permanent observability service.
+
+Baseline regression evidence: against the prior implementation, the actual rendered notices for `constructor`, `toString`, and `__proto__` exposed inherited values; the focused Composer suite reported 3 failures and 16 passes. Corrected evidence: Composer suite 19 passed, including those three codes, a normal unknown code, and all nine allowlisted categories; frontend production build passed. Source correction is `c6a70b3bb8b4b3f147c9395936c457c294650123`. This frontend correction does not establish or repair the historical E030 failure associated with `46f8fb21`; its disposition remains ROOT CAUSE UNRESOLVED. No live provider calls or ledger/credential access occurred.
+
 
 ### Publication CI and restored runtime - 2026-12-27
 
