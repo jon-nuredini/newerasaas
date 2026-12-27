@@ -31,7 +31,9 @@ const SAFE_FAILURE_MESSAGES: Record<string, string> = {
 };
 
 function safeFailureNotice(code: string | null | undefined, correlationId: string | null | undefined) {
-  const message = code ? SAFE_FAILURE_MESSAGES[code] : undefined;
+  const message = code && Object.hasOwn(SAFE_FAILURE_MESSAGES, code)
+    ? SAFE_FAILURE_MESSAGES[code]
+    : undefined;
   const summary = message ?? 'The response could not be completed.';
   return correlationId
     ? `${summary} Reference ${correlationId.slice(0, 8)}.`
