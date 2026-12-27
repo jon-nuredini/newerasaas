@@ -154,6 +154,19 @@ def s03_native_batch_fixtures(database):
             record_ids[1], ORGANIZATION_A, "agency: Northstar synthetic agency intake note",
             "00000000-0000-0000-0000-000000004302", ORGANIZATION_B, "rental: Cedarline synthetic foreign-only record",
         ))
+        e029_fixture = admin.execute(
+            "SELECT id, organization_id, value FROM s02.synthetic_records WHERE id = %s",
+            ("00000000-0000-0000-0000-000000004303",),
+        ).fetchone()
+        assert e029_fixture is not None and (
+            str(e029_fixture[0]),
+            str(e029_fixture[1]),
+            e029_fixture[2],
+        ) == (
+            "00000000-0000-0000-0000-000000004303",
+            ORGANIZATION_A,
+            "rental: synthetic fixture for Northstar Studio read validation",
+        ), "E029 requires the exact Northstar-owned 4303 fixture before native execution"
         before = admin.execute("SELECT id,organization_id,value FROM s02.synthetic_records ORDER BY id").fetchall()
     try:
         yield before
