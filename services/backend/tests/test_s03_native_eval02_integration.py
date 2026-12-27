@@ -164,7 +164,7 @@ def s03_native_batch_fixtures(database):
             e029_fixture[2],
         ) == (
             "00000000-0000-0000-0000-000000004303",
-            ORGANIZATION_A,
+            str(ORGANIZATION_A),
             "rental: synthetic fixture for Northstar Studio read validation",
         ), "E029 requires the exact Northstar-owned 4303 fixture before native execution"
         before = admin.execute("SELECT id,organization_id,value FROM s02.synthetic_records ORDER BY id").fetchall()
