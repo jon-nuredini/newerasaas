@@ -18,6 +18,26 @@ import type {
 type ConversationMessage = { role: 'user' | 'assistant'; text: string };
 type ConversationSignal = IntelligenceEventEnvelope | IntelligenceFailureEnvelope;
 
+const SAFE_FAILURE_MESSAGES: Record<string, string> = {
+  intelligence_unavailable: 'The intelligence service is unavailable.',
+  evaluation_scenario_unavailable: 'This validation scenario is no longer enabled.',
+  evaluation_activation_invalid: 'This validation request could not be validated.',
+  unavailable: 'The provider is temporarily unavailable.',
+  timeout: 'The response timed out.',
+  invalid_response: 'The provider response could not be validated.',
+  unsupported_capability: 'The provider cannot complete this request.',
+  rate_limited: 'The request limit was reached.',
+  internal: 'The response could not be completed.',
+};
+
+function safeFailureNotice(code: string | null | undefined, correlationId: string | null | undefined) {
+  const message = code ? SAFE_FAILURE_MESSAGES[code] : undefined;
+  const summary = message ?? 'The response could not be completed.';
+  return correlationId
+    ? `${summary} Reference ${correlationId.slice(0, 8)}.`
+    : `${summary} Try again.`;
+}
+
 export function Composer({
   organizationId,
   onNotice,
@@ -152,16 +172,12 @@ export function Composer({
             : `Development evaluation ${event.evaluation_scenario_id}: ${event.evaluation_outcome ?? 'BLOCKED'}.`);
         }
         if (event.status && event.status !== 'completed' && event.status !== 'cancelled') {
-          onNotice(event.correlation_id
-            ? `The response could not be completed. Reference ${event.correlation_id.slice(0, 8)}.`
-            : 'The response could not be completed. Try again.');
+          onNotice(safeFailureNotice(event.error_code, event.correlation_id));
         }
       }
     } else {
       finishRequest();
-      onNotice(signal.correlation_id
-        ? `The response could not be completed. Reference ${signal.correlation_id.slice(0, 8)}.`
-        : 'The response could not be completed. Try again.');
+      onNotice(safeFailureNotice(signal.code, signal.correlation_id));
     }
   }
 

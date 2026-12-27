@@ -105,6 +105,60 @@ describe('S03 conversation composer', () => {
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith('Development evaluation S02-E025: PASS.'));
   });
 
+  it('shows a safe backend initialization category with its correlation reference', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'start_intelligence_turn') return Promise.resolve('request-init-failure');
+      return Promise.resolve();
+    });
+    const onNotice = vi.fn();
+    render(<Composer organizationId="00000000-0000-0000-0000-000000004201" onNotice={onNotice} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enable Cloud requests' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'I have a rental issue. Find what happened.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('start_intelligence_turn', {
+      organizationId: '00000000-0000-0000-0000-000000004201',
+      userMessage: 'I have a rental issue. Find what happened.',
+    }));
+
+    emit('intelligence://failure', {
+      request_id: 'request-init-failure',
+      code: 'evaluation_activation_invalid',
+      correlation_id: '5f430123-2026-48b9-a0e1-32ba753b1f44',
+    });
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(
+      'This validation request could not be validated. Reference 5f430123.',
+    ));
+  });
+
+  it('keeps unknown failure details out of the user message', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'start_intelligence_turn') return Promise.resolve('request-unknown-failure');
+      return Promise.resolve();
+    });
+    const onNotice = vi.fn();
+    render(<Composer organizationId="00000000-0000-0000-0000-000000004201" onNotice={onNotice} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enable Cloud requests' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'Keep the failure safe.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('start_intelligence_turn', {
+      organizationId: '00000000-0000-0000-0000-000000004201',
+      userMessage: 'Keep the failure safe.',
+    }));
+
+    emit('intelligence://failure', {
+      request_id: 'request-unknown-failure',
+      code: 'secret-provider-payload',
+      correlation_id: 'c11977ea-2026-4daa-97cb-fd224dc46f37',
+    });
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(
+      'The response could not be completed. Reference c11977ea.',
+    ));
+  });
+
   it('does not send conversation content from a production frontend build', async () => {
     vi.stubEnv('DEV', false);
     const onNotice = vi.fn();

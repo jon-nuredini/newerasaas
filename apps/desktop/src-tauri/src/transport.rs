@@ -938,6 +938,9 @@ fn safe_code(code: &str) -> String {
         | "forbidden"
         | "invalid_request"
         | "service_unavailable"
+        | "intelligence_unavailable"
+        | "evaluation_scenario_unavailable"
+        | "evaluation_activation_invalid"
         | "internal_error"
         | "request_failed" => code.to_owned(),
         _ => "request_failed".to_owned(),
@@ -1395,6 +1398,23 @@ pub async fn read_intelligence_evaluation_lifecycle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_code_preserves_only_known_conversation_setup_failures() {
+        assert_eq!(
+            safe_code("intelligence_unavailable"),
+            "intelligence_unavailable"
+        );
+        assert_eq!(
+            safe_code("evaluation_scenario_unavailable"),
+            "evaluation_scenario_unavailable"
+        );
+        assert_eq!(
+            safe_code("evaluation_activation_invalid"),
+            "evaluation_activation_invalid"
+        );
+        assert_eq!(safe_code("database_password leaked"), "request_failed");
+    }
 
     #[derive(Deserialize)]
     struct NativeEvaluationRun {
