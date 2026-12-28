@@ -245,6 +245,12 @@ Current source/test candidate: `6f435254678f90dcba7aa112a90feaad4ceb883d`. Exact
 
 Review source correction `c6a70b3bb8b4b3f147c9395936c457c294650123`. Confirm `Object.hasOwn()` gates lookup, inherited property names cannot become rendered messages, every recognized category retains its existing message, unknown codes remain generic, correlation-prefix behavior is unchanged, and no raw provider or exception detail is exposed. Inspect the rendered Composer regression tests and exact-revision CI when available. This correction is unrelated to and does not resolve historical E030 root cause `46f8fb21`.
 
+## Final documentation-only evidence-procedure verification
+
+The independent reviewer has reported the LOW `SAFE_FAILURE_MESSAGES` inherited-property lookup finding VERIFIED CLOSED. Do not reopen it absent concrete regression. Review only the new “Prospective E030 evidence collection procedure - documentation-only review” section in `harness/P02_S03_VALIDATION_REPORT.md` and its summary in `harness/P02_S03_INDEPENDENT_REVIEW_PACKAGE.md`.
+
+Verify each collection mechanism against the exact source and confirm that the procedure does not claim evidence the current native UI, backend lifecycle view, accounting view, assessment API, or diagnostic output cannot expose and preserve. Pay particular attention to native request UUID/event retention, pre-run sanitized accounting, full business-state digests, independent rationale/result retention, and bounded evidence expiry. Return **BLOCKED** if the procedure is not operationally executable with existing mechanisms. Do not recommend source changes in this documentation-only scope. Identify the minimum missing evidence capability and require separate founder authorization before its implementation. No live request, credential inspection, active-ledger access, trial-limit change, or scenario rehearsal is authorized. Preserve historical E030 reference `46f8fb21`, the original live `FAIL`, four previous `PASS` results and evidence limitations, EV-01 closure, B10 uncertainty, and the 27-trial ceiling. Do not accept S03 or begin S04.
+
 
 ## Final live attempt disposition - 2026-12-27
 
