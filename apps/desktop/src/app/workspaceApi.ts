@@ -76,6 +76,63 @@ export function listDevelopmentEvaluationScenarios() {
   return invoke<DevelopmentEvaluationScenario[]>('list_intelligence_evaluation_scenarios');
 }
 
+export interface ExecutionEvidenceBundleSummary {
+  bundle_id: string;
+  native_request_id: string;
+  created_at: string;
+  source_revision: string | null;
+  source_dirty: boolean | null;
+  organization_id: string;
+  actor_id: string;
+  scenario_id: string | null;
+  scenario_version: string | null;
+  scenario_prompt_sha256: string | null;
+  run_id: string | null;
+  correlation_id: string | null;
+  role: string | null;
+  provider_id: string | null;
+  model_id: string | null;
+  last_verified_boundary: string;
+  events: Array<{ sequence: number; category: string; occurred_at: string }>;
+  native_event_kinds: string[];
+  native_transport_outcome: string;
+  native_terminal_observed: boolean;
+  local_cancellation_requested: boolean;
+  backend_cleanup_completed: boolean;
+  state_scope: string | null;
+  state_digest_before: string | null;
+  state_digest_after: string | null;
+  state_record_count_before: number | null;
+  state_record_count_after: number | null;
+  accounting_before: Record<string, number> | null;
+  accounting_after: Record<string, number> | null;
+  request_reservations: Array<{
+    reservation_id: string;
+    provider_id: string;
+    model_id: string;
+    reserved_input_bytes: number;
+    reserved_output_tokens: number;
+    reserved_cost_nano_usd: number;
+    reservation_timestamp: string;
+    dispatch_initiated: boolean;
+    dispatch_initiated_at: string | null;
+    terminal_outcome: string | null;
+    terminal_timestamp: string | null;
+    provider_input_tokens_reported: number | null;
+    provider_output_tokens_reported: number | null;
+  }>;
+  deterministic_result: { outcome?: string; passed?: boolean; failed_assertions?: string[]; missing_evidence?: string[] } | null;
+  response_sha256: string | null;
+  assessment: { assessment_method?: string; assessor_id?: string; assessor_provenance?: string; assessor_session_id?: string | null; assessor_model_id?: string | null; rubric_id?: string; rubric_version?: string; criterion_results?: Record<string, 'pass' | 'fail'>; rationale?: string } | null;
+  final_disposition: string;
+  approved_response_available: boolean;
+  receipt_available: boolean;
+}
+
+export function listExecutionEvidence(organizationId: string) {
+  return invoke<ExecutionEvidenceBundleSummary[]>('list_intelligence_execution_evidence', { organizationId });
+}
+
 export function activateDevelopmentEvaluation(organizationId: string, scenarioId: string) {
   return invoke<PreparedDevelopmentEvaluation>('activate_intelligence_evaluation', {
     organizationId,
@@ -155,7 +212,7 @@ export interface QualitativeAssessmentCase {
     failed_assertions: string[];
     missing_evidence: string[];
   };
-  assessment_window_remaining_ms: number;
+  assessment_window_remaining_ms: number | null;
 }
 
 export interface QualitativeAssessmentSubmission {

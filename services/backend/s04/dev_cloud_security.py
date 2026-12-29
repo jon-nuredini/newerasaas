@@ -257,6 +257,12 @@ class DevelopmentCloudSecrets:
                 self._write_budget_state(state)
             return _aggregate_snapshot(state)
 
+    def read_aggregate_snapshot(self) -> dict[str, int]:
+        """Read aggregate counters without migration or interrupted-reservation recovery."""
+        with self._budget_file_lock():
+            state = self._read_budget_state(migrate=False)
+            return _aggregate_snapshot(state)
+
     def read_request_lifecycle(self, run_id: UUID, correlation_id: UUID) -> dict[str, Any]:
         """Read sanitized request accounting without migrating or recovering the ledger."""
         with self._budget_file_lock():
@@ -752,6 +758,12 @@ class CloudRequestBudget:
     def snapshot(self) -> dict[str, int]:
         if self._store is not None:
             return self._store.budget_snapshot()
+        with self._memory_lock:
+            return _aggregate_snapshot(self._memory)
+
+    def read_aggregate_snapshot(self) -> dict[str, int]:
+        if self._store is not None:
+            return self._store.read_aggregate_snapshot()
         with self._memory_lock:
             return _aggregate_snapshot(self._memory)
 

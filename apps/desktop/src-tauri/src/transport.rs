@@ -315,6 +315,22 @@ impl Transport {
         Ok(response.scenarios)
     }
 
+    async fn list_execution_evidence(
+        &self,
+        organization_id: Uuid,
+    ) -> Result<Vec<NativeEvidenceBundleSummary>, ApiFailure> {
+        let response: NativeEvidenceBundleList = self
+            .authenticated(
+                Method::GET,
+                format!("/v1/organizations/{organization_id}/__development/intelligence/evidence"),
+            )
+            .await?;
+        if response.bundles.len() > 20 {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        Ok(response.bundles)
+    }
+
     async fn get_qualitative_assessment_case(
         &self,
         run_id: Uuid,
@@ -452,6 +468,135 @@ impl Transport {
         evaluation_activation_id: Option<Uuid>,
         cancelled: Arc<AtomicBool>,
     ) -> Result<(), ApiFailure> {
+        if let Some(activation_id) = evaluation_activation_id {
+            self.begin_native_evidence(organization_id, request_id, activation_id)
+                .await?;
+        }
+        let mut stream_state = NativeEventState::default();
+        let result = self
+            .stream_intelligence_turn_inner(
+                sink,
+                request_id,
+                organization_id,
+                user_message,
+                evaluation_activation_id,
+                Arc::clone(&cancelled),
+                &mut stream_state,
+            )
+            .await;
+        if evaluation_activation_id.is_some() {
+            let outcome = if cancelled.load(Ordering::Acquire) {
+                "cancelled"
+            } else if result.is_ok() && stream_state.terminal {
+                "completed"
+            } else {
+                "failed"
+            };
+            self.record_native_evidence_observation(
+                organization_id,
+                request_id,
+                &stream_state,
+                outcome,
+            )
+            .await;
+        }
+        result
+    }
+
+    async fn begin_native_evidence(
+        &self,
+        organization_id: Uuid,
+        request_id: &str,
+        activation_id: Uuid,
+    ) -> Result<(), ApiFailure> {
+        let token = self.token().await?;
+        let native_request_id =
+            Uuid::parse_str(request_id).map_err(|_| ApiFailure::new("invalid_request"))?;
+        let response = self
+            .client()?
+            .post(self.endpoint(&format!(
+                "/v1/organizations/{organization_id}/__development/intelligence/evidence/start"
+            )))
+            .bearer_auth(token)
+            .json(&NativeEvidenceStartRequest {
+                native_request_id,
+                activation_id,
+            })
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|_| ApiFailure::new("backend_unavailable"))?;
+        decode::<serde_json::Value>(response).await.map(|_| ())
+    }
+
+    async fn record_native_evidence_observation(
+        &self,
+        organization_id: Uuid,
+        request_id: &str,
+        state: &NativeEventState,
+        transport_outcome: &str,
+    ) {
+        let Ok(token) = self.token().await else {
+            return;
+        };
+        let Ok(native_request_id) = Uuid::parse_str(request_id) else {
+            return;
+        };
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let _ = client.post(self.endpoint(&format!(
+            "/v1/organizations/{organization_id}/__development/intelligence/evidence/native-observation"
+        ))).bearer_auth(token).json(&NativeEvidenceObservationRequest {
+            native_request_id, event_kinds: &state.event_kinds, transport_outcome,
+            terminal_observed: state.terminal, run_id: state.run_id.as_deref(),
+            correlation_id: state.correlation_id.as_deref(),
+        }).timeout(REQUEST_TIMEOUT).send().await;
+    }
+
+    async fn forward_intelligence_event<S: NativeEventSink>(
+        &self,
+        sink: &S,
+        request_id: &str,
+        organization_id: Uuid,
+        evaluation: bool,
+        cancelled: &AtomicBool,
+        mut event: Value,
+        state: &mut NativeEventState,
+    ) -> Result<(), ApiFailure> {
+        if state.event_count >= MAX_INTELLIGENCE_EVENTS {
+            return Err(ApiFailure::new("request_failed"));
+        }
+        state.validate(&event)?;
+        if evaluation && state.terminal {
+            self.record_native_evidence_observation(
+                organization_id,
+                request_id,
+                state,
+                if cancelled.load(Ordering::Acquire) {
+                    "cancelled"
+                } else {
+                    "completed"
+                },
+            )
+            .await;
+        }
+        if evaluation && state.terminal {
+            self.attach_native_evaluation(&mut event).await;
+        }
+        sink.event(request_id, event)
+    }
+
+    async fn stream_intelligence_turn_inner<S: NativeEventSink>(
+        &self,
+        sink: &S,
+        request_id: &str,
+        organization_id: Uuid,
+        user_message: String,
+        evaluation_activation_id: Option<Uuid>,
+        cancelled: Arc<AtomicBool>,
+        stream_state: &mut NativeEventState,
+    ) -> Result<(), ApiFailure> {
         if cancelled.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -465,6 +610,7 @@ impl Transport {
                 "/v1/organizations/{organization_id}/intelligence/conversation"
             )))
             .bearer_auth(token)
+            .header("x-s04-native-request-id", request_id)
             .json(&IntelligenceTurnRequest {
                 version: "1",
                 user_message,
@@ -484,7 +630,6 @@ impl Transport {
 
         let deadline = tokio::time::Instant::now() + INTELLIGENCE_DEADLINE;
         let mut buffer = Vec::new();
-        let mut stream_state = NativeEventState::default();
         loop {
             if cancelled.load(Ordering::Acquire) {
                 return Ok(());
@@ -502,9 +647,17 @@ impl Transport {
             };
             let Some(chunk) = next_chunk.map_err(|_| ApiFailure::new("request_failed"))? else {
                 if !buffer.is_empty() {
-                    if let Some(mut event) = parse_sse_line(&buffer)? {
-                        self.attach_native_evaluation(&mut event).await;
-                        process_sse_event(sink, request_id, event, &mut stream_state)?;
+                    if let Some(event) = parse_sse_line(&buffer)? {
+                        self.forward_intelligence_event(
+                            sink,
+                            request_id,
+                            organization_id,
+                            evaluation_activation_id.is_some(),
+                            &cancelled,
+                            event,
+                            stream_state,
+                        )
+                        .await?;
                     }
                 }
                 if !stream_state.terminal && !cancelled.load(Ordering::Acquire) {
@@ -518,9 +671,17 @@ impl Transport {
                         return Ok(());
                     }
                     let line = buffer.strip_suffix(b"\r").unwrap_or(&buffer).to_vec();
-                    if let Some(mut event) = parse_sse_line(&line)? {
-                        self.attach_native_evaluation(&mut event).await;
-                        process_sse_event(sink, request_id, event, &mut stream_state)?;
+                    if let Some(event) = parse_sse_line(&line)? {
+                        self.forward_intelligence_event(
+                            sink,
+                            request_id,
+                            organization_id,
+                            evaluation_activation_id.is_some(),
+                            &cancelled,
+                            event,
+                            stream_state,
+                        )
+                        .await?;
                     }
                     buffer.clear();
                 } else {
@@ -706,6 +867,7 @@ struct NativeEventState {
     run_id: Option<String>,
     correlation_id: Option<String>,
     terminal: bool,
+    event_kinds: Vec<String>,
 }
 
 impl NativeEventState {
@@ -774,6 +936,7 @@ impl NativeEventState {
         self.next_sequence += 1;
         self.event_count += 1;
         self.terminal = kind == "terminal";
+        self.event_kinds.push(kind.to_owned());
         Ok(())
     }
 }
@@ -790,19 +953,6 @@ fn parse_sse_line(line: &[u8]) -> Result<Option<Value>, ApiFailure> {
     }
     let event: Value = serde_json::from_str(raw).map_err(|_| ApiFailure::new("request_failed"))?;
     Ok(Some(event))
-}
-
-fn process_sse_event(
-    sink: &impl NativeEventSink,
-    request_id: &str,
-    event: Value,
-    state: &mut NativeEventState,
-) -> Result<(), ApiFailure> {
-    if state.event_count >= MAX_INTELLIGENCE_EVENTS {
-        return Err(ApiFailure::new("request_failed"));
-    }
-    state.validate(&event)?;
-    sink.event(request_id, event)
 }
 
 trait NativeEventSink {
@@ -1140,7 +1290,7 @@ pub struct QualitativeAssessmentCase {
     rubric_version: String,
     criteria: Vec<String>,
     deterministic_disposition: serde_json::Value,
-    assessment_window_remaining_ms: u64,
+    assessment_window_remaining_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1164,6 +1314,75 @@ pub struct QualitativeAssessmentSubmission {
 #[derive(Deserialize)]
 struct EvaluationScenarioList {
     scenarios: Vec<EvaluationScenarioOption>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct NativeEvidenceEventSummary {
+    sequence: u64,
+    category: String,
+    occurred_at: String,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct NativeEvidenceReservationSummary {
+    reservation_id: Uuid,
+    provider_id: String,
+    model_id: String,
+    reserved_input_bytes: u64,
+    reserved_output_tokens: u64,
+    reserved_cost_nano_usd: u64,
+    reservation_timestamp: String,
+    dispatch_initiated: bool,
+    dispatch_initiated_at: Option<String>,
+    terminal_outcome: Option<String>,
+    terminal_timestamp: Option<String>,
+    provider_input_tokens_reported: Option<u64>,
+    provider_output_tokens_reported: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct NativeEvidenceBundleSummary {
+    bundle_id: Uuid,
+    native_request_id: Uuid,
+    created_at: String,
+    source_revision: Option<String>,
+    source_dirty: Option<bool>,
+    organization_id: Uuid,
+    actor_id: Uuid,
+    scenario_id: Option<String>,
+    scenario_version: Option<String>,
+    scenario_prompt_sha256: Option<String>,
+    run_id: Option<Uuid>,
+    correlation_id: Option<Uuid>,
+    role: Option<String>,
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    last_verified_boundary: String,
+    events: Vec<NativeEvidenceEventSummary>,
+    native_event_kinds: Vec<String>,
+    native_transport_outcome: String,
+    native_terminal_observed: bool,
+    local_cancellation_requested: bool,
+    backend_cleanup_completed: bool,
+    state_scope: Option<String>,
+    state_digest_before: Option<String>,
+    state_digest_after: Option<String>,
+    state_record_count_before: Option<u64>,
+    state_record_count_after: Option<u64>,
+    accounting_before: Option<HashMap<String, u64>>,
+    accounting_after: Option<HashMap<String, u64>>,
+    request_reservations: Vec<NativeEvidenceReservationSummary>,
+    deterministic_result: Option<serde_json::Value>,
+    response_sha256: Option<String>,
+    assessment: Option<serde_json::Value>,
+    final_disposition: String,
+    approved_response_available: bool,
+    receipt_available: bool,
+}
+
+#[derive(Deserialize)]
+struct NativeEvidenceBundleList {
+    bundles: Vec<NativeEvidenceBundleSummary>,
 }
 
 #[derive(Serialize)]
@@ -1258,6 +1477,22 @@ struct NativeEvaluationRequest<'a> {
     receipt: &'a Value,
 }
 
+#[derive(Serialize)]
+struct NativeEvidenceStartRequest {
+    native_request_id: Uuid,
+    activation_id: Uuid,
+}
+
+#[derive(Serialize)]
+struct NativeEvidenceObservationRequest<'a> {
+    native_request_id: Uuid,
+    event_kinds: &'a [String],
+    transport_outcome: &'a str,
+    terminal_observed: bool,
+    run_id: Option<&'a str>,
+    correlation_id: Option<&'a str>,
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct NativeEvaluationResponse {
     outcome: String,
@@ -1322,6 +1557,16 @@ pub async fn list_intelligence_evaluation_scenarios(
     transport: State<'_, Transport>,
 ) -> Result<Vec<EvaluationScenarioOption>, ApiFailure> {
     transport.list_evaluation_scenarios().await
+}
+
+#[tauri::command]
+pub async fn list_intelligence_execution_evidence(
+    organization_id: String,
+    transport: State<'_, Transport>,
+) -> Result<Vec<NativeEvidenceBundleSummary>, ApiFailure> {
+    transport
+        .list_execution_evidence(parse_uuid(&organization_id)?)
+        .await
 }
 
 #[tauri::command]
@@ -1828,6 +2073,117 @@ mod tests {
         assert_eq!(event["evaluation_passed"], true);
         assert!(event.get("evaluation_receipt").is_none());
         assert_eq!(event["evaluation_pending"], false);
+    }
+
+    #[tokio::test]
+    async fn native_terminal_observation_is_persisted_before_receipt_evaluation() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let count = stream.read(&mut chunk).unwrap_or(0);
+                    if count == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&chunk[..count]);
+                    if let Some(header_end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+                    {
+                        let headers =
+                            String::from_utf8_lossy(&bytes[..header_end]).to_ascii_lowercase();
+                        let expected_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length: ")?.parse::<usize>().ok()
+                            })
+                            .unwrap_or(0);
+                        if bytes.len() >= header_end + 4 + expected_length {
+                            break;
+                        }
+                    }
+                }
+                let request_line = String::from_utf8_lossy(&bytes)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                sender.send(request_line).unwrap();
+                let response = if bytes
+                    .windows(b"/native-observation".len())
+                    .any(|part| part == b"/native-observation")
+                {
+                    "{}"
+                } else {
+                    r#"{"outcome":"pass","passed":true,"failed_assertions":[],"missing_evidence":[]}"#
+                };
+                write!(stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    response.len(), response).unwrap();
+            }
+        });
+
+        let mut transport = Transport::disabled();
+        transport.api_origin = Url::parse(&format!("http://{address}/")).unwrap();
+        transport.client = Some(reqwest::Client::builder().no_proxy().build().unwrap());
+        *transport.session.lock().await = Some(Session {
+            token: "synthetic-native-session".to_owned(),
+            expires_at: Instant::now() + Duration::from_secs(60),
+        });
+        let organization_id = Uuid::new_v4();
+        let run_id = Uuid::new_v4();
+        let correlation_id = Uuid::new_v4();
+        let mut state = NativeEventState::default();
+        state
+            .validate(&serde_json::json!({
+                "kind":"run_started", "sequence":0, "run_id":run_id,
+                "correlation_id":correlation_id
+            }))
+            .unwrap();
+        state
+            .validate(&serde_json::json!({
+                "kind":"text_delta", "sequence":1, "run_id":run_id,
+                "correlation_id":correlation_id, "text":"synthetic"
+            }))
+            .unwrap();
+        let sink = NativeEvaluationSink::default();
+        let mut terminal = serde_json::json!({
+            "kind":"terminal", "sequence":2, "status":"completed",
+            "run_id":run_id, "correlation_id":correlation_id,
+            "evaluation_pending":true,
+            "evaluation_receipt":{"terminal_status":"completed"}
+        });
+        transport
+            .forward_intelligence_event(
+                &sink,
+                &Uuid::new_v4().to_string(),
+                organization_id,
+                true,
+                &AtomicBool::new(false),
+                terminal.clone(),
+                &mut state,
+            )
+            .await
+            .unwrap();
+        terminal = sink.events.lock().unwrap()[0].clone();
+        assert_eq!(terminal["evaluation_outcome"], "pass");
+        assert!(terminal.get("evaluation_receipt").is_none());
+        let first_request = receiver.recv_timeout(Duration::from_secs(3)).unwrap();
+        let second_request = receiver.recv_timeout(Duration::from_secs(3)).unwrap();
+        server.join().unwrap();
+        assert!(first_request.contains("/__development/intelligence/evidence/native-observation"));
+        assert!(second_request.contains("/__development/intelligence/evaluate"));
     }
 
     #[test]

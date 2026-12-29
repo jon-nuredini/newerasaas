@@ -4,6 +4,7 @@ import {
   activateDevelopmentEvaluation,
   getQualitativeAssessmentCase,
   listDevelopmentEvaluationScenarios,
+  listExecutionEvidence,
   submitQualitativeAssessment,
 } from '../workspaceApi';
 import type {
@@ -11,6 +12,7 @@ import type {
   PreparedDevelopmentEvaluation,
   QualitativeAssessmentCase,
   QualitativeAssessmentSubmission,
+  ExecutionEvidenceBundleSummary,
 } from '../workspaceApi';
 import type { EvaluationLifecycleEvidence } from '../workspaceApi';
 import { WorkspacePanel } from './WorkspacePanel';
@@ -152,6 +154,7 @@ function NativeEvaluationControls({
   const [loading, setLoading] = useState(true);
   const [activeScenario, setActiveScenario] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [bundles, setBundles] = useState<ExecutionEvidenceBundleSummary[]>([]);
   const requestGeneration = useRef(0);
 
   useEffect(() => {
@@ -174,6 +177,16 @@ function NativeEvaluationControls({
       requestGeneration.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    listExecutionEvidence(organizationId).then((result) => {
+      if (active) setBundles(result);
+    }).catch(() => {
+      if (active) setBundles([]);
+    });
+    return () => { active = false; };
+  }, [organizationId, latestLifecycle?.run_id, latestLifecycle?.correlation_id]);
 
   async function activate(scenarioId: string) {
     if (activeScenario) return;
@@ -215,9 +228,6 @@ function NativeEvaluationControls({
       ))}
       {message && <p className="workspace-feedback" role="status">{message}</p>}
       <p className="workspace-state">The backend selects the prompt and expected checks. Cloud routing requires explicit enablement in the composer.</p>
-      {latestLifecycle && ['S02-E030', 'S02-E031', 'S02-E032', 'S02-E033'].includes(latestLifecycle.scenario_id) && (
-        <QualitativeAssessmentPanel latestLifecycle={latestLifecycle} organizationId={organizationId} />
-      )}
       {latestLifecycle && latestLifecycle.accounting.available && (
         <section aria-label="Latest evaluation lifecycle">
           <h3>Latest run evidence</h3>
@@ -242,15 +252,65 @@ function NativeEvaluationControls({
           </p>
         </section>
       )}
+      <section aria-label="Persisted execution evidence">
+        <h3>Execution evidence bundles</h3>
+        {bundles.length === 0 ? <p className="workspace-state">No persisted evaluation bundles are available for this workspace.</p> : null}
+        {bundles.map((bundle) => (
+          <details className="workspace-entitlement" key={bundle.bundle_id}>
+            <summary>
+              {bundle.scenario_id ?? 'Unbound request'} · {bundle.final_disposition} · {bundle.last_verified_boundary}
+            </summary>
+            <p>Native request {bundle.native_request_id}</p>
+            <p>Run {bundle.run_id ?? 'not reached'} · correlation {bundle.correlation_id ?? 'not reached'}</p>
+            <p>{bundle.provider_id ?? 'provider not reached'} · {bundle.model_id ?? 'model not reached'} · native {bundle.native_transport_outcome}</p>
+            <p>Source {bundle.source_revision ?? 'unavailable'}{bundle.source_dirty === true ? ' (working tree dirty)' : ''}</p>
+            <p>
+              Business state ({bundle.state_scope ?? 'scope unavailable'}) {bundle.state_digest_before && bundle.state_digest_after
+                ? bundle.state_digest_before === bundle.state_digest_after ? 'unchanged' : 'changed'
+                : 'unverified'} · receipt {bundle.receipt_available ? 'retained in protected artifact' : 'unavailable'}
+            </p>
+            <p>
+              State records {bundle.state_record_count_before ?? 'unavailable'} → {bundle.state_record_count_after ?? 'unavailable'} ·
+              request reservations {bundle.request_reservations.length}
+            </p>
+            {bundle.accounting_before && bundle.accounting_after ? (
+              <p>
+                Accounting totals before/after: {bundle.accounting_before.requests_reserved ?? 'n/a'}/
+                {bundle.accounting_after.requests_reserved ?? 'n/a'} requests · {bundle.accounting_before.estimated_cost_nano_usd ?? 'n/a'}/
+                {bundle.accounting_after.estimated_cost_nano_usd ?? 'n/a'} nano-USD
+              </p>
+            ) : <p>Accounting snapshots unavailable</p>}
+            <p>Native event sequence: {bundle.native_event_kinds.join(' → ') || 'none observed'}</p>
+            {bundle.local_cancellation_requested || bundle.backend_cleanup_completed ? (
+              <p>Cancellation requested {bundle.local_cancellation_requested ? 'yes' : 'no'} · backend cleanup {bundle.backend_cleanup_completed ? 'complete' : 'incomplete'}</p>
+            ) : null}
+            {bundle.assessment ? <p>Assessment: {bundle.assessment.assessment_method} · rubric {bundle.assessment.rubric_id}@{bundle.assessment.rubric_version}</p> : null}
+            {bundle.deterministic_result?.missing_evidence?.length
+              ? <p>Missing evidence: {bundle.deterministic_result.missing_evidence.join(', ')}</p> : null}
+            {bundle.final_disposition === 'assessment_pending' && bundle.run_id && bundle.correlation_id ? (
+              <QualitativeAssessmentPanel
+                scenarioId={bundle.scenario_id ?? 'Assessment'}
+                runId={bundle.run_id}
+                correlationId={bundle.correlation_id}
+                organizationId={organizationId}
+              />
+            ) : null}
+          </details>
+        ))}
+      </section>
     </section>
   );
 }
 
 function QualitativeAssessmentPanel({
-  latestLifecycle,
+  scenarioId,
+  runId,
+  correlationId,
   organizationId,
 }: {
-  latestLifecycle: EvaluationLifecycleEvidence;
+  scenarioId: string;
+  runId: string;
+  correlationId: string;
   organizationId: string;
 }) {
   const [reviewCase, setReviewCase] = useState<QualitativeAssessmentCase | null>(null);
@@ -269,7 +329,7 @@ function QualitativeAssessmentPanel({
     setBusy(true);
     setMessage('');
     try {
-      const item = await getQualitativeAssessmentCase(latestLifecycle.run_id, latestLifecycle.correlation_id);
+      const item = await getQualitativeAssessmentCase(runId, correlationId);
       if (item.organization_id !== organizationId) throw new Error('workspace_mismatch');
       setReviewCase(item);
       setCriterionResults(Object.fromEntries(item.criteria.map((criterion) => [criterion, ''])));
@@ -317,7 +377,7 @@ function QualitativeAssessmentPanel({
 
   return (
     <section className="workspace-assessment" aria-label="Qualitative response assessment">
-      <h3>Qualitative review · {latestLifecycle.scenario_id}</h3>
+      <h3>Qualitative review · {scenarioId}</h3>
       {!reviewCase ? (
         <button type="button" disabled={busy} onClick={() => void loadCase()}>
           {busy ? 'Loading review case…' : 'Open bounded review case'}
@@ -379,7 +439,7 @@ function QualitativeAssessmentPanel({
         </>
       )}
       {message && <p className="workspace-feedback" role="status">{message}</p>}
-      <p className="workspace-state">Assessment evidence expires after 30 minutes and is held in memory only. A backend restart discards incomplete cases.</p>
+      <p className="workspace-state">Submitted assessment details are retained in the protected development evidence bundle.</p>
     </section>
   );
 }

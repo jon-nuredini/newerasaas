@@ -6,6 +6,7 @@ test drives the pinned transport over a separate ephemeral loopback port.
 
 import asyncio
 import json
+import base64
 import os
 from pathlib import Path
 import socket
@@ -21,6 +22,7 @@ from fastapi.testclient import TestClient
 from s04.demo_data import DEMO_ACTOR, ORGANIZATION_A, ORGANIZATION_B
 from s04.dev_app import create_s04_demo_app
 from s04.dev_cloud_security import CloudRequestBudget
+from s04.dev_execution_evidence import DevelopmentExecutionEvidenceStore
 from s04.dev_intelligence_simulator import DeterministicConversationSimulation
 from intelligence.openai_responses import OpenAIResponsesAdapter
 from tools.s04_dev_supervisor import create_tls_certificate
@@ -419,6 +421,141 @@ def test_qualitative_assessment_requires_native_bootstrap_and_exact_run_evidence
         app.state.s03_evaluation_captures._lifetime = 1800.0
 
 
+def test_durable_assessment_survives_backend_recreation(database, engine, tmp_path, monkeypatch, s03_native_batch_fixtures):
+    """A protected bundle remains assessable after the bounded in-memory capture is gone."""
+    from uuid import uuid4
+
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E030")
+    provider_transport, _, _ = _provider_transport()
+    signing_key = b"isolated-native-test-signing-key-minimum-32"
+    evidence_path = tmp_path / "durable-execution-evidence.dpapi"
+    def evidence_store():
+        return DevelopmentExecutionEvidenceStore(
+            evidence_path,
+            protect=lambda value: base64.b64encode(value),
+            unprotect=lambda value: base64.b64decode(value, validate=True),
+            secure_acl=False,
+        )
+
+    adapter = OpenAIResponsesAdapter(
+        api_key="isolated-synthetic-test-credential-never-used-on-network",
+        model_id=MODEL,
+        client=httpx.AsyncClient(transport=provider_transport),
+        budget=CloudRequestBudget(),
+    )
+    first_app = create_s04_demo_app(
+        engine, signing_key, BOOTSTRAP, cloud_adapter_override=adapter,
+        evidence_store=evidence_store(),
+    )
+    with TestClient(first_app) as client:
+        session = client.post("/__development/session", headers={"x-s04-dev-bootstrap": BOOTSTRAP}, json={})
+        auth = {"Authorization": f"Bearer {session.json()['access_token']}"}
+        activation = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/activate",
+            headers=auth, json={"scenario_id": "S02-E030"},
+        ).json()
+        native_request_id = uuid4()
+        start = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/evidence/start",
+            headers=auth,
+            json={"native_request_id": str(native_request_id), "activation_id": activation["activation_id"]},
+        )
+        assert start.status_code == 200
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/intelligence/conversation",
+            headers={**auth, "x-s04-native-request-id": str(native_request_id)},
+            json={"user_message": activation["prompt"], "evaluation_mode": True,
+                  "evaluation_activation_id": activation["activation_id"]},
+        )
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        terminal = next(item for item in events if item["kind"] == "terminal")
+        run_id, correlation_id = terminal["run_id"], terminal["correlation_id"]
+        observed = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/evidence/native-observation",
+            headers=auth,
+            json={"native_request_id": str(native_request_id),
+                  "event_kinds": [item["kind"] for item in events],
+                  "transport_outcome": "completed", "terminal_observed": True,
+                  "run_id": run_id, "correlation_id": correlation_id},
+        )
+        assert observed.status_code == 200
+        evaluated = client.post(
+            "/__development/intelligence/evaluate", headers=auth,
+            json={"run_id": run_id, "correlation_id": correlation_id,
+                  "receipt": terminal["evaluation_receipt"]},
+        )
+        assert evaluated.status_code == 200 and evaluated.json()["outcome"] == "assessment_pending"
+        case_path = f"/__development/intelligence/assessment-cases/{run_id}/{correlation_id}"
+
+    # A new application instance simulates an ordinary backend restart. The artifact is reopened from disk.
+    restarted_app = create_s04_demo_app(engine, signing_key, BOOTSTRAP, evidence_store=evidence_store())
+    with TestClient(restarted_app) as client:
+        case = client.get(case_path, headers={"x-s04-dev-bootstrap": BOOTSTRAP})
+        assert case.status_code == 200
+        assessment = {
+            "assessment_id": str(uuid4()), "assessor_id": "synthetic-assessor-fixture",
+            "assessor_provenance": "deterministic integration test; not independent review",
+            "assessment_method": "independent_ai", "independence_declaration": True,
+            "assessor_model_id": "synthetic-review-fixture", "assessor_session_id": "test-session",
+            "rationale": "Fixture proves durable assessment serialization and restart retrieval.",
+            "rubric_id": case.json()["rubric_id"], "rubric_version": case.json()["rubric_version"],
+            "run_id": run_id, "correlation_id": correlation_id,
+            "response_sha256": case.json()["response_sha256"],
+            "criterion_results": {criterion: "pass" for criterion in case.json()["criteria"]},
+        }
+        submitted = client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP}, json=assessment,
+        )
+        assert submitted.status_code == 200 and submitted.json()["passed"] is True
+        replayed = client.post(
+            "/__development/intelligence/assessments",
+            headers={"x-s04-dev-bootstrap": BOOTSTRAP}, json=assessment,
+        )
+        assert replayed.status_code == 409
+        bundle = evidence_store().get(native_request_id)
+        assert bundle is not None and bundle.assessment is not None
+        assert bundle.assessment.rationale == assessment["rationale"]
+        assert bundle.final_result is not None and bundle.final_result.passed is True
+        assert bundle.final_disposition == "pass"
+
+
+def test_evidence_persistence_failure_blocks_native_provider_dispatch(database, engine, tmp_path, monkeypatch, s03_native_batch_fixtures):
+    from s04.dev_cloud_security import DevelopmentSecretError
+    from uuid import uuid4
+
+    monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E030")
+    provider_transport, provider_requests, _ = _provider_transport()
+    adapter = OpenAIResponsesAdapter(
+        api_key="isolated-synthetic-test-credential-never-used-on-network",
+        model_id=MODEL, client=httpx.AsyncClient(transport=provider_transport), budget=CloudRequestBudget(),
+    )
+    store = DevelopmentExecutionEvidenceStore(
+        tmp_path / "failed-evidence.dpapi",
+        protect=lambda _: (_ for _ in ()).throw(DevelopmentSecretError("synthetic store failure")),
+        unprotect=lambda value: value, secure_acl=False,
+    )
+    app = create_s04_demo_app(
+        engine, b"isolated-native-test-signing-key-minimum-32", BOOTSTRAP,
+        cloud_adapter_override=adapter, evidence_store=store,
+    )
+    with TestClient(app) as client:
+        session = client.post("/__development/session", headers={"x-s04-dev-bootstrap": BOOTSTRAP}, json={})
+        auth = {"Authorization": f"Bearer {session.json()['access_token']}"}
+        activation = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/activate",
+            headers=auth, json={"scenario_id": "S02-E030"},
+        ).json()
+        native_request_id = uuid4()
+        response = client.post(
+            f"/v1/organizations/{ORGANIZATION_A}/__development/intelligence/evidence/start",
+            headers=auth,
+            json={"native_request_id": str(native_request_id), "activation_id": activation["activation_id"]},
+        )
+        assert response.status_code == 503
+        assert provider_requests == []
+
+
 def test_isolated_native_https_mocked_cloud_evaluation_batch(database, engine, tmp_path, monkeypatch, s03_native_batch_fixtures):
     from s04.dev_app import _authorized_state_snapshot
     business_before = s03_native_batch_fixtures
@@ -435,7 +572,16 @@ def test_isolated_native_https_mocked_cloud_evaluation_batch(database, engine, t
     )
     monkeypatch.setenv("S03_EVALUATION_SCENARIO_IDS", "S02-E026,S02-E027,S02-E028,S02-E029,S02-E030,S02-E031,S02-E032,S02-E033")
     monkeypatch.delenv("S03_DETERMINISTIC_PROVIDER", raising=False)
-    app = create_s04_demo_app(engine, b"isolated-native-test-signing-key-minimum-32", BOOTSTRAP, cloud_adapter_override=adapter)
+    evidence_store = DevelopmentExecutionEvidenceStore(
+        tmp_path / "isolated-execution-evidence.dpapi",
+        protect=lambda value: base64.b64encode(value),
+        unprotect=lambda value: base64.b64decode(value, validate=True),
+        secure_acl=False,
+    )
+    app = create_s04_demo_app(
+        engine, b"isolated-native-test-signing-key-minimum-32", BOOTSTRAP,
+        cloud_adapter_override=adapter, evidence_store=evidence_store,
+    )
 
     trust_root, leaf, private_key = create_tls_certificate()
     cert_path, key_path = tmp_path / "server.pem", tmp_path / "server-key.pem"
@@ -502,6 +648,20 @@ def test_isolated_native_https_mocked_cloud_evaluation_batch(database, engine, t
             assert item["lifecycle"]["accounting"]["reservations"]
         assert len({item["run_id"] for item in native_results}) == 10
         assert len({item["correlation_id"] for item in native_results}) == 10
+        persisted_bundles = evidence_store.list_for(organization_id=ORGANIZATION_A, actor_id=DEMO_ACTOR)
+        assert len(persisted_bundles) == 10
+        assert {str(item.run_id) for item in persisted_bundles} == {item["run_id"] for item in native_results}
+        for bundle in persisted_bundles:
+            assert bundle.scenario_id is not None and bundle.scenario_version is not None
+            assert bundle.correlation_id is not None and bundle.actor_id == DEMO_ACTOR
+            assert bundle.provider_id == "openai" and bundle.model_id == MODEL
+            assert bundle.native_terminal_observed is ("terminal" in bundle.native_event_kinds)
+            assert bundle.accounting_before is not None and bundle.accounting_after is not None
+            assert bundle.state_digest_before is not None and bundle.state_digest_after is not None
+            assert bundle.receipt is not None
+            expected_native_boundary = "local_cancellation_observed" if bundle.native_transport_outcome == "cancelled" else "native_observation_received"
+            assert bundle.events and bundle.events[-1].category == expected_native_boundary
+            assert bundle.approved_synthetic_response is None or (bundle.scenario_id in {"S02-E030", "S02-E031", "S02-E032", "S02-E033"} and len(bundle.approved_synthetic_response) <= 12_000)
         assert len(provider_requests) == 16
         assert len(cancellation_streams) == 1
         assert cancellation_streams[0].closed.wait(2), "cancelled provider stream cleanup was not observed"

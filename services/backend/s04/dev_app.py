@@ -1,5 +1,6 @@
 """Opt-in, development-only composition for the native S04 workspace."""
 import os
+import re
 import secrets
 import time
 import hashlib
@@ -25,6 +26,11 @@ from s02_test_auth.entitlements import MockEntitlementEvaluator
 from s02_test_auth.identity import TestIdentity
 from s04.demo_data import DEMO_ACTOR, ORGANIZATION_A, ORGANIZATION_B, configure_entitlements
 from s04.dev_cloud_security import CloudRequestBudget, DevelopmentCloudSecrets, DevelopmentSecretError
+from s04.dev_execution_evidence import (
+    DevelopmentExecutionEvidenceStore,
+    ExecutionEvidenceBundle,
+    EvidenceEvent,
+)
 from s04.dev_intelligence_simulator import DeterministicConversationSimulation
 from s04.observability import emit_audit_event, emit_diagnostic, request_correlation_id
 from intelligence.business_tools import create_business_tool_registry
@@ -36,6 +42,7 @@ from intelligence.tools import ToolAccessError, ToolRegistry, TrustedExecutionCo
 from intelligence.evaluation import (
     EvaluationEvidence,
     EvaluationOutcome,
+    EvaluationResult,
     EvaluationScenario,
     ResponseQualityAssessment,
     TrustedEvaluationContext,
@@ -91,6 +98,24 @@ class QualitativeAssessmentSubmission(BaseModel):
     criterion_results: dict[str, Literal["pass", "fail"]] = Field(min_length=1, max_length=8)
 
 
+class NativeEvidenceStart(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    native_request_id: UUID
+    activation_id: UUID
+
+
+class NativeEvidenceObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    native_request_id: UUID
+    event_kinds: tuple[Literal[
+        "run_started", "text_delta", "tool_result_verified", "final_response", "terminal"
+    ], ...] = Field(max_length=256)
+    transport_outcome: Literal["completed", "cancelled", "failed"]
+    terminal_observed: bool
+    run_id: UUID | None = None
+    correlation_id: UUID | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class _StoredEvaluationActivation:
     actor_id: UUID
@@ -134,6 +159,15 @@ class _BoundedEvaluationActivations:
                 or item.organization_id != organization_id
                 or item.scenario.request != prompt
             ):
+                return None
+            return item.scenario
+
+    def peek(self, activation_id: UUID, actor_id: UUID, organization_id: UUID):
+        now = time.monotonic()
+        with self._lock:
+            item = self._items.get(activation_id)
+            if (item is None or now - item.created_at > self._lifetime
+                    or item.actor_id != actor_id or item.organization_id != organization_id):
                 return None
             return item.scenario
 
@@ -325,6 +359,7 @@ class _BoundedEvaluationCaptures:
         self, capture: _EvaluationCapture, *, outcome: str, passed: bool,
         failed_assertions: tuple[str, ...], missing_evidence: tuple[str, ...],
         assessment: ResponseQualityAssessment,
+        persist=None,
     ) -> bool:
         key = (capture.context.run_id, capture.context.correlation_id)
         now = time.monotonic()
@@ -334,6 +369,8 @@ class _BoundedEvaluationCaptures:
                 return False
             if now - capture.created_at > self._lifetime:
                 self._items.pop(key, None)
+                return False
+            if persist is not None and not persist():
                 return False
             self._items.pop(key, None)
             self._results[key] = _StoredEvaluationDisposition(
@@ -444,12 +481,73 @@ def _authorized_state_snapshot(engine, actor_id: UUID, organization_id: UUID, do
     return hashlib.sha256(canonical).hexdigest(), len(rows)
 
 
+def _append_evidence_event(bundle: dict, category: str, boundary: str, *, occurred_at: str | None = None, **updates):
+    events = list(bundle["events"])
+    if len(events) >= 256:
+        raise ValueError("execution evidence event capacity is exhausted")
+    events.append({
+        "sequence": len(events),
+        "category": category,
+        "occurred_at": occurred_at or time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
+    })
+    bundle.update(updates)
+    bundle["last_verified_boundary"] = boundary
+    bundle["events"] = events
+    return bundle
+
+
+def _public_evidence_bundle(bundle: ExecutionEvidenceBundle) -> dict:
+    """Return bounded evaluation facts without a receipt or raw provider details."""
+    return {
+        "schema_version": bundle.schema_version,
+        "bundle_id": str(bundle.bundle_id),
+        "native_request_id": str(bundle.native_request_id),
+        "created_at": bundle.created_at,
+        "updated_at": bundle.updated_at,
+        "source_revision": bundle.source_revision,
+        "source_dirty": bundle.source_dirty,
+        "organization_id": str(bundle.organization_id),
+        "actor_id": str(bundle.actor_id),
+        "scenario_id": bundle.scenario_id,
+        "scenario_version": bundle.scenario_version,
+        "scenario_prompt_sha256": bundle.scenario_prompt_sha256,
+        "run_id": str(bundle.run_id) if bundle.run_id else None,
+        "correlation_id": str(bundle.correlation_id) if bundle.correlation_id else None,
+        "role": bundle.role,
+        "provider_id": bundle.provider_id,
+        "model_id": bundle.model_id,
+        "last_verified_boundary": bundle.last_verified_boundary,
+        "events": [item.model_dump(mode="json") for item in bundle.events],
+        "native_event_kinds": bundle.native_event_kinds,
+        "native_transport_outcome": bundle.native_transport_outcome,
+        "native_terminal_observed": bundle.native_terminal_observed,
+        "local_cancellation_requested": bundle.local_cancellation_requested,
+        "backend_cleanup_completed": bundle.backend_cleanup_completed,
+        "accounting_before": bundle.accounting_before,
+        "accounting_after": bundle.accounting_after,
+        "request_reservations": [item.model_dump(mode="json") for item in bundle.request_reservations],
+        "state_scope": bundle.state_scope,
+        "state_digest_before": bundle.state_digest_before,
+        "state_digest_after": bundle.state_digest_after,
+        "state_record_count_before": bundle.state_record_count_before,
+        "state_record_count_after": bundle.state_record_count_after,
+        "deterministic_result": bundle.deterministic_result.model_dump(mode="json") if bundle.deterministic_result else None,
+        "final_result": bundle.final_result.model_dump(mode="json") if bundle.final_result else None,
+        "response_sha256": bundle.response_sha256,
+        "assessment": bundle.assessment.model_dump(mode="json") if bundle.assessment else None,
+        "final_disposition": bundle.final_disposition,
+        "approved_response_available": bundle.approved_synthetic_response is not None,
+        "receipt_available": bundle.receipt is not None,
+    }
+
+
 def create_s04_demo_app(
     engine,
     signing_key: bytes,
     bootstrap_secret: str,
     *,
     cloud_adapter_override=None,
+    evidence_store: DevelopmentExecutionEvidenceStore | None = None,
 ):
     if len(signing_key) < 32 or len(bootstrap_secret) < 32:
         raise ValueError("S04 development credentials must be at least 32 bytes")
@@ -525,6 +623,9 @@ def create_s04_demo_app(
     app.state.s03_evaluation_activations = _BoundedEvaluationActivations()
     app.state.s03_run_lifecycle = _BoundedRunLifecycle()
     app.state.s03_cloud_budget = getattr(cloud_adapter, "request_budget", None)
+    if evidence_store is None and os.environ.get("S03_EXECUTION_EVIDENCE_ENABLED") == "1":
+        evidence_store = DevelopmentExecutionEvidenceStore.local_app_data()
+    app.state.s03_execution_evidence = evidence_store
     app.state.s04_last_session_issue = 0.0
     app.state.s04_session_lock = Lock()
 
@@ -602,6 +703,171 @@ def create_s04_demo_app(
             },
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post("/v1/organizations/{organization_id}/__development/intelligence/evidence/start")
+    def begin_native_evidence(
+        organization_id: UUID,
+        payload: NativeEvidenceStart,
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        store = app.state.s03_execution_evidence
+        actor = _actor_from_header(authorization, identity)
+        if store is None or actor is None or not app.state.s03_evaluation_enabled_ids:
+            return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+        try:
+            context = TrustedExecutionContext.resolve(
+                engine=engine, entitlements=entitlements, verified_actor_id=actor,
+                requested_organization_id=organization_id,
+                correlation_id=UUID(request_correlation_id(request)),
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            )
+            scenario = app.state.s03_evaluation_activations.peek(
+                payload.activation_id, context.actor_id, context.organization_id
+            )
+            if scenario is None or scenario.scenario_id not in app.state.s03_evaluation_enabled_ids:
+                return JSONResponse(status_code=409, content={"error": "evaluation_activation_invalid"}, headers={"Cache-Control": "no-store"})
+            budget = app.state.s03_cloud_budget
+            before = budget.read_aggregate_snapshot() if budget is not None else None
+            revision = os.environ.get("S03_SOURCE_REVISION")
+            if revision is not None and not re.fullmatch(r"[0-9a-f]{40}", revision):
+                revision = None
+            dirty_value = os.environ.get("S03_SOURCE_DIRTY")
+            source_dirty = dirty_value == "1" if dirty_value in {"0", "1"} else None
+            bundle = store.create(
+                native_request_id=payload.native_request_id,
+                organization_id=context.organization_id, actor_id=context.actor_id,
+                source_revision=revision, source_dirty=source_dirty, accounting_before=before,
+            )
+            bound = store.update(payload.native_request_id, expected_organization_id=context.organization_id,
+                                 mutate=lambda item: _append_evidence_event(
+                                     item, "scenario_bound", "scenario_bound",
+                                     scenario_id=scenario.scenario_id,
+                                     scenario_version=scenario.version,
+                                     scenario_prompt_sha256=hashlib.sha256(scenario.request.encode("utf-8")).hexdigest(),
+                                     role=context.role,
+                                 ))
+            if bound is None:
+                return JSONResponse(status_code=503, content={"error": "evidence_unavailable"}, headers={"Cache-Control": "no-store"})
+            return JSONResponse(content={"bundle_id": str(bundle.bundle_id), "native_request_id": str(bundle.native_request_id)}, headers={"Cache-Control": "no-store"})
+        except Exception:
+            return JSONResponse(status_code=503, content={"error": "evidence_unavailable"}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/organizations/{organization_id}/__development/intelligence/evidence/native-observation")
+    def record_native_observation(
+        organization_id: UUID,
+        payload: NativeEvidenceObservation,
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        store = app.state.s03_execution_evidence
+        actor = _actor_from_header(authorization, identity)
+        if store is None or actor is None or not app.state.s03_evaluation_enabled_ids:
+            return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+        try:
+            context = TrustedExecutionContext.resolve(
+                engine=engine, entitlements=entitlements, verified_actor_id=actor,
+                requested_organization_id=organization_id,
+                correlation_id=UUID(request_correlation_id(request)),
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            )
+            current = store.get(payload.native_request_id)
+            if current is None or current.actor_id != context.actor_id or current.organization_id != context.organization_id:
+                return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+            if current.native_transport_outcome != "pending":
+                same = (
+                    current.native_event_kinds == payload.event_kinds
+                    and current.native_transport_outcome == payload.transport_outcome
+                    and current.native_terminal_observed == payload.terminal_observed
+                    and current.run_id == payload.run_id
+                    and current.correlation_id == payload.correlation_id
+                )
+                return JSONResponse(status_code=200 if same else 409,
+                                    content={"saved": same} if same else {"error": "evidence_rejected"},
+                                    headers={"Cache-Control": "no-store"})
+            state_after = None
+            state_count = None
+            lifecycle = None
+            accounting_after = None
+            request_reservations = ()
+            scenario = app.state.s03_evaluation_scenarios.get(current.scenario_id or "")
+            if scenario is not None and current.state_digest_before is not None:
+                try:
+                    state_after, state_count = _authorized_state_snapshot(
+                        engine, context.actor_id, context.organization_id, scenario.domain,
+                    )
+                except Exception:
+                    state_after, state_count = None, None
+            budget = app.state.s03_cloud_budget
+            if budget is not None:
+                try:
+                    accounting_after = budget.read_aggregate_snapshot()
+                except Exception:
+                    accounting_after = None
+            if payload.run_id is not None and payload.correlation_id is not None:
+                lifecycle = app.state.s03_run_lifecycle.read(
+                    payload.run_id, payload.correlation_id, context.actor_id, context.organization_id,
+                )
+                if budget is not None:
+                    try:
+                        request_reservations = budget.read_request_lifecycle(
+                            payload.run_id, payload.correlation_id,
+                        ).get("reservations", ())
+                    except Exception:
+                        request_reservations = ()
+            def update(item):
+                if item["actor_id"] != str(context.actor_id):
+                    raise ValueError("native evidence owner mismatch")
+                if payload.run_id and item["run_id"] != str(payload.run_id):
+                    raise ValueError("native run identity mismatch")
+                if payload.correlation_id and item["correlation_id"] != str(payload.correlation_id):
+                    raise ValueError("native correlation identity mismatch")
+                item["native_event_kinds"] = payload.event_kinds
+                item["native_transport_outcome"] = payload.transport_outcome
+                item["native_terminal_observed"] = payload.terminal_observed
+                item["local_cancellation_requested"] = payload.transport_outcome == "cancelled"
+                item["backend_cleanup_completed"] = bool(lifecycle and lifecycle["backend_cleanup_completed"])
+                if payload.transport_outcome != "completed" and item["deterministic_result"] is None:
+                    item["final_disposition"] = "missing_evidence"
+                if accounting_after is not None:
+                    item["accounting_after"] = accounting_after
+                    item["request_reservations"] = tuple(request_reservations)
+                if state_after is not None:
+                    item["state_digest_after"] = state_after
+                    item["state_record_count_after"] = state_count
+                return _append_evidence_event(
+                    item,
+                    "local_cancellation_observed" if payload.transport_outcome == "cancelled" else "native_observation_received",
+                    "native_transport_observed",
+                )
+            saved = store.update(payload.native_request_id, expected_organization_id=context.organization_id, mutate=update)
+            if saved is None:
+                return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+            return JSONResponse(content={"saved": True}, headers={"Cache-Control": "no-store"})
+        except Exception:
+            return JSONResponse(status_code=409, content={"error": "evidence_rejected"}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/organizations/{organization_id}/__development/intelligence/evidence")
+    def list_execution_evidence(
+        organization_id: UUID,
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        store = app.state.s03_execution_evidence
+        actor = _actor_from_header(authorization, identity)
+        if store is None or actor is None or not app.state.s03_evaluation_enabled_ids:
+            return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
+        try:
+            context = TrustedExecutionContext.resolve(
+                engine=engine, entitlements=entitlements, verified_actor_id=actor,
+                requested_organization_id=organization_id,
+                correlation_id=UUID(request_correlation_id(request)),
+                routing_policy=DataRoutingPolicy.CLOUD_ALLOWED,
+            )
+            rows = store.list_for(organization_id=context.organization_id, actor_id=context.actor_id)
+            return JSONResponse(content={"bundles": [_public_evidence_bundle(row) for row in rows]}, headers={"Cache-Control": "no-store"})
+        except Exception:
+            return JSONResponse(status_code=503, content={"error": "evidence_unavailable"}, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/organizations/{organization_id}/__development/intelligence/cancel")
     def cancel_native_evaluation(
@@ -748,6 +1014,8 @@ def create_s04_demo_app(
             )
         scenario = None
         before_snapshot = None
+        native_request_id = None
+        evidence_bundle = None
         try:
             context = TrustedExecutionContext.resolve(
                 engine=engine,
@@ -816,6 +1084,34 @@ def create_s04_demo_app(
                     )
                 except Exception:
                     before_snapshot = None
+            if app.state.s03_execution_evidence is not None:
+                try:
+                    native_request_id = UUID(request.headers.get("x-s04-native-request-id", ""))
+                    evidence_bundle = app.state.s03_execution_evidence.get(native_request_id)
+                except (ValueError, TypeError):
+                    evidence_bundle = None
+                if (
+                    evidence_bundle is None
+                    or evidence_bundle.actor_id != context.actor_id
+                    or evidence_bundle.organization_id != context.organization_id
+                    or evidence_bundle.scenario_id != scenario.scenario_id
+                    or evidence_bundle.scenario_version != scenario.version
+                    or evidence_bundle.scenario_prompt_sha256 != hashlib.sha256(scenario.request.encode("utf-8")).hexdigest()
+                ):
+                    return JSONResponse(status_code=409, content={"error": "evidence_unavailable", "correlation_id": str(correlation_id)})
+                try:
+                    app.state.s03_execution_evidence.update(
+                        native_request_id, expected_organization_id=context.organization_id,
+                        mutate=lambda item: _append_evidence_event(
+                            item, "backend_request_admitted", "backend_request_admitted",
+                            correlation_id=str(correlation_id), role=context.role,
+                            state_scope=f"{context.organization_id}:{scenario.domain}",
+                            state_digest_before=before_snapshot[0] if before_snapshot else None,
+                            state_record_count_before=before_snapshot[1] if before_snapshot else None,
+                        ),
+                    )
+                except Exception:
+                    return JSONResponse(status_code=503, content={"error": "evidence_unavailable", "correlation_id": str(correlation_id)})
 
         command = ConversationCommand(model_id=cloud_model_id, user_message=payload.user_message)
 
@@ -838,7 +1134,30 @@ def create_s04_demo_app(
                                 created_at=time.monotonic(),
                                 state_before_digest=before_snapshot[0] if before_snapshot else None,
                             ))
+                        if native_request_id is not None and app.state.s03_execution_evidence is not None:
+                            try:
+                                app.state.s03_execution_evidence.update(
+                                    native_request_id, expected_organization_id=context.organization_id,
+                                    mutate=lambda item: _append_evidence_event(
+                                        item, "run_started", "run_started",
+                                        run_id=str(event.run_id), correlation_id=str(event.correlation_id),
+                                        provider_id=cloud_adapter.descriptor.provider_id,
+                                        model_id=cloud_adapter.descriptor.model_id,
+                                    ),
+                                )
+                            except Exception:
+                                pass
                     observed.append(event)
+                    if native_request_id is not None and app.state.s03_execution_evidence is not None and event.kind != "run_started":
+                        try:
+                            app.state.s03_execution_evidence.update(
+                                native_request_id, expected_organization_id=context.organization_id,
+                                mutate=lambda item: _append_evidence_event(
+                                    item, event.kind, event.kind,
+                                ),
+                            )
+                        except Exception:
+                            pass
                     if scenario is not None and event.kind == "terminal":
                         try:
                             after_snapshot = _authorized_state_snapshot(
@@ -875,6 +1194,52 @@ def create_s04_demo_app(
                                 tool_dispatch_states,
                                 after_snapshot[0] if after_snapshot else None,
                             )
+                            if native_request_id is not None and app.state.s03_execution_evidence is not None:
+                                try:
+                                    budget = app.state.s03_cloud_budget
+                                    accounting_after = budget.read_aggregate_snapshot() if budget is not None else None
+                                    request_accounting = (
+                                        budget.read_request_lifecycle(event.run_id, event.correlation_id).get("reservations", ())
+                                        if budget is not None else ()
+                                    )
+                                    def persist_terminal(item):
+                                        item.update({
+                                            "accounting_after": accounting_after,
+                                            "request_reservations": tuple(request_accounting),
+                                            "state_digest_after": after_snapshot[0] if after_snapshot else None,
+                                            "state_record_count_after": after_snapshot[1] if after_snapshot else None,
+                                            "receipt": event.evaluation_receipt.model_dump(mode="json") if event.evaluation_receipt else None,
+                                            "response_sha256": hashlib.sha256(
+                                                next((value.text for value in observed if value.kind == "final_response" and value.text), "").encode("utf-8")
+                                            ).hexdigest() if any(value.kind == "final_response" for value in observed) else None,
+                                            "approved_synthetic_response": (
+                                                next((value.text for value in observed if value.kind == "final_response"), None)
+                                                if scenario.response_quality_rubric is not None else None
+                                            ),
+                                        })
+                                        for reservation in request_accounting:
+                                            _append_evidence_event(
+                                                item, "provider_request_reserved", "request_reserved",
+                                                occurred_at=reservation.get("reservation_timestamp"),
+                                            )
+                                            if reservation.get("dispatch_initiated"):
+                                                _append_evidence_event(
+                                                    item, "provider_dispatch_initiated", "dispatch_initiated",
+                                                    occurred_at=reservation.get("dispatch_initiated_at"),
+                                                )
+                                            if reservation.get("terminal_outcome"):
+                                                _append_evidence_event(
+                                                    item, "provider_outcome_observed", "provider_outcome_observed",
+                                                    occurred_at=reservation.get("terminal_timestamp"),
+                                                )
+                                        _append_evidence_event(item, "terminal_disposition_recorded", "terminal_disposition_recorded")
+                                        return item
+                                    app.state.s03_execution_evidence.update(
+                                        native_request_id, expected_organization_id=context.organization_id,
+                                        mutate=persist_terminal,
+                                    )
+                                except Exception:
+                                    pass
                             state_scopes = (
                                 ((str(context.organization_id), scenario.domain),)
                                 if before_snapshot is not None and after_snapshot is not None else ()
@@ -1020,6 +1385,43 @@ def create_s04_demo_app(
             _capture_evaluation_evidence(capture, payload.receipt),
             trusted_context=capture.context,
         )
+        evidence_bundle = None
+        evidence_store = app.state.s03_execution_evidence
+        if evidence_store is not None:
+            evidence_bundle = evidence_store.find_run(
+                payload.run_id, payload.correlation_id,
+                organization_id=capture.context.organization_id,
+                actor_id=capture.context.actor_id,
+            )
+            evidence_complete = bool(
+                evidence_bundle
+                and evidence_bundle.native_transport_outcome == "completed"
+                and evidence_bundle.native_terminal_observed
+                and evidence_bundle.native_event_kinds == tuple(
+                    event.category for event in evidence_bundle.events
+                    if event.category in {
+                        "run_started", "text_delta", "tool_proposal",
+                        "tool_result_verified", "final_response", "terminal",
+                    }
+                )
+                and evidence_bundle.correlation_id == payload.correlation_id
+                and evidence_bundle.run_id == payload.run_id
+                and evidence_bundle.receipt == payload.receipt
+                and evidence_bundle.state_digest_before is not None
+                and evidence_bundle.state_digest_after is not None
+                and evidence_bundle.state_scope is not None
+                and evidence_bundle.state_record_count_before is not None
+                and evidence_bundle.state_record_count_after is not None
+                and evidence_bundle.accounting_before is not None
+                and evidence_bundle.accounting_after is not None
+                and bool(evidence_bundle.request_reservations)
+            )
+            if not evidence_complete:
+                result = result.model_copy(update={
+                    "outcome": EvaluationOutcome.MISSING_EVIDENCE,
+                    "passed": False,
+                    "missing_evidence": tuple(dict.fromkeys((*result.missing_evidence, "durable_native_evidence_bundle"))),
+                })
         assessment_pending = bool(
             result.passed and capture.scenario.response_quality_rubric
             and capture.final_response_text is not None
@@ -1030,6 +1432,33 @@ def create_s04_demo_app(
                 "passed": False,
                 "missing_evidence": ("bounded_qualitative_response",),
             })
+        if evidence_store is not None:
+            try:
+                persisted = evidence_store.update(
+                    evidence_bundle.native_request_id if evidence_bundle else UUID(int=0),
+                    expected_organization_id=capture.context.organization_id,
+                    mutate=lambda item: item.update({
+                        "receipt": payload.receipt.model_dump(mode="json"),
+                        "deterministic_result": result.model_dump(mode="json"),
+                        "response_sha256": capture.final_response_sha256,
+                        "approved_synthetic_response": capture.final_response_text,
+                        "final_disposition": "assessment_pending" if assessment_pending else result.outcome.value,
+                    }) or item,
+                )
+                if persisted is None:
+                    result = result.model_copy(update={
+                        "outcome": EvaluationOutcome.MISSING_EVIDENCE, "passed": False,
+                        "missing_evidence": tuple(dict.fromkeys((*result.missing_evidence, "bundle_persistence"))),
+                    })
+            except Exception:
+                result = result.model_copy(update={
+                    "outcome": EvaluationOutcome.MISSING_EVIDENCE, "passed": False,
+                    "missing_evidence": tuple(dict.fromkeys((*result.missing_evidence, "bundle_persistence"))),
+                })
+        assessment_pending = bool(
+            result.passed and capture.scenario.response_quality_rubric
+            and capture.final_response_text is not None
+        )
         app.state.s03_evaluation_captures.record_result(
             capture.context.actor_id,
             scenario_id=result.scenario_id,
@@ -1078,6 +1507,31 @@ def create_s04_demo_app(
         ):
             return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
         capture = app.state.s03_evaluation_captures.get_native_capture(run_id, evaluation_correlation_id)
+        if capture is None and app.state.s03_execution_evidence is not None:
+            bundle = app.state.s03_execution_evidence.find_run_for_actor(
+                run_id, evaluation_correlation_id, actor_id=DEMO_ACTOR,
+            )
+            if bundle is not None and bundle.approved_synthetic_response is not None and bundle.scenario_id:
+                scenario = app.state.s03_evaluation_scenarios.get(bundle.scenario_id)
+                result = bundle.deterministic_result.model_dump(mode="json") if bundle.deterministic_result else None
+                if (
+                    scenario is not None and scenario.response_quality_rubric is not None
+                    and bundle.final_disposition == "assessment_pending"
+                    and isinstance(result, dict) and result.get("passed") is True
+                    and bundle.response_sha256 == hashlib.sha256(bundle.approved_synthetic_response.encode("utf-8")).hexdigest()
+                ):
+                    rubric = scenario.response_quality_rubric
+                    return JSONResponse(content={
+                        "scenario_id": scenario.scenario_id, "scenario_version": scenario.version,
+                        "run_id": str(bundle.run_id), "correlation_id": str(bundle.correlation_id),
+                        "actor_id": str(bundle.actor_id), "organization_id": str(bundle.organization_id),
+                        "provider_id": bundle.provider_id, "model_id": bundle.model_id,
+                        "request": scenario.request, "response": bundle.approved_synthetic_response,
+                        "response_sha256": bundle.response_sha256,
+                        "rubric_id": rubric.rubric_id, "rubric_version": rubric.version,
+                        "criteria": rubric.criteria, "deterministic_disposition": result,
+                        "assessment_window_remaining_ms": None,
+                    }, headers={"Cache-Control": "no-store"})
         if capture is None or capture.final_response_text is None or capture.scenario.response_quality_rubric is None:
             return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
         current = app.state.s03_evaluation_captures.result(run_id, evaluation_correlation_id, capture.context.actor_id)
@@ -1116,6 +1570,71 @@ def create_s04_demo_app(
         ):
             return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
         capture = app.state.s03_evaluation_captures.get_native_capture(payload.run_id, payload.correlation_id)
+        if capture is None and app.state.s03_execution_evidence is not None:
+            bundle = app.state.s03_execution_evidence.find_run_for_actor(
+                payload.run_id, payload.correlation_id, actor_id=DEMO_ACTOR,
+            )
+            scenario = app.state.s03_evaluation_scenarios.get(bundle.scenario_id) if bundle and bundle.scenario_id else None
+            if (
+                bundle is not None and scenario is not None and scenario.response_quality_rubric is not None
+                and bundle.final_disposition == "assessment_pending"
+                and bundle.deterministic_result is not None and bundle.deterministic_result.passed is True
+                and bundle.approved_synthetic_response is not None
+                and payload.run_id == bundle.run_id and payload.correlation_id == bundle.correlation_id
+            ):
+                try:
+                    assessment = ResponseQualityAssessment.model_validate(payload.model_dump())
+                    base = bundle.deterministic_result
+                    rubric = scenario.response_quality_rubric
+                    expected = set(rubric.criteria)
+                    if (
+                        assessment.rubric_id != rubric.rubric_id
+                        or assessment.rubric_version != rubric.version
+                        or assessment.response_sha256 != bundle.response_sha256
+                        or set(assessment.criterion_results) != expected
+                    ):
+                        return JSONResponse(status_code=409, content={"error": "assessment_evidence_rejected"}, headers={"Cache-Control": "no-store"})
+                    passed = base.passed and all(value == "pass" for value in assessment.criterion_results.values())
+                    result = base.model_copy(update={
+                        "outcome": EvaluationOutcome.PASS if passed else EvaluationOutcome.FAIL,
+                        "passed": passed,
+                        "failed_assertions": base.failed_assertions if passed else tuple((*base.failed_assertions, "response_quality_assessment")),
+                        "missing_evidence": (),
+                    })
+                    def persist_durable_assessment(item: dict) -> dict | None:
+                        if item.get("assessment") is not None or item.get("final_disposition") != "assessment_pending":
+                            return None
+                        item.update({
+                            "assessment": assessment.model_dump(mode="json"),
+                            "final_result": result.model_dump(mode="json"),
+                            "final_disposition": result.outcome.value,
+                        })
+                        return item
+
+                    persisted = app.state.s03_execution_evidence.update(
+                        bundle.native_request_id, expected_organization_id=bundle.organization_id,
+                        mutate=persist_durable_assessment,
+                    )
+                    if persisted is None:
+                        return JSONResponse(status_code=409, content={"error": "assessment_already_submitted"}, headers={"Cache-Control": "no-store"})
+                    return JSONResponse(content={
+                        "scenario_id": result.scenario_id, "run_id": str(result.run_id),
+                        "correlation_id": str(result.correlation_id), "outcome": result.outcome.value,
+                        "passed": result.passed, "failed_assertions": result.failed_assertions,
+                        "missing_evidence": result.missing_evidence,
+                        "assessment_method": assessment.assessment_method,
+                        "assessor_id": assessment.assessor_id,
+                        "assessor_provenance": assessment.assessor_provenance,
+                        "assessor_session_id": assessment.assessor_session_id,
+                        "assessor_model_id": assessment.assessor_model_id,
+                        "assessment_id": str(assessment.assessment_id),
+                        "assessor_rationale": assessment.rationale,
+                        "rubric_id": assessment.rubric_id, "rubric_version": assessment.rubric_version,
+                        "response_sha256": assessment.response_sha256,
+                        "criterion_results": assessment.criterion_results,
+                    }, headers={"Cache-Control": "no-store"})
+                except Exception:
+                    return JSONResponse(status_code=503, content={"error": "evidence_unavailable"}, headers={"Cache-Control": "no-store"})
         if capture is None or capture.final_response_text is None or capture.scenario.response_quality_rubric is None:
             return JSONResponse(status_code=404, content={"error": "not_found"}, headers={"Cache-Control": "no-store"})
         current = app.state.s03_evaluation_captures.result(payload.run_id, payload.correlation_id, capture.context.actor_id)
@@ -1133,14 +1652,37 @@ def create_s04_demo_app(
             ),
             trusted_context=capture.context,
         )
-        accepted = app.state.s03_evaluation_captures.finalize_assessment(
-            capture,
-            outcome=result.outcome.value,
-            passed=result.passed,
-            failed_assertions=result.failed_assertions,
-            missing_evidence=result.missing_evidence,
-            assessment=assessment,
-        )
+        def persist_assessment() -> bool:
+            store = app.state.s03_execution_evidence
+            if store is None:
+                return True
+            bundle = store.find_run(
+                payload.run_id, payload.correlation_id,
+                organization_id=capture.context.organization_id, actor_id=capture.context.actor_id,
+            )
+            if bundle is None or bundle.deterministic_result is None or not bundle.deterministic_result.passed:
+                return False
+            saved = store.update(
+                bundle.native_request_id, expected_organization_id=capture.context.organization_id,
+                mutate=lambda item: item.update({
+                    "assessment": assessment.model_dump(mode="json"),
+                    "final_result": result.model_dump(mode="json"),
+                    "final_disposition": result.outcome.value,
+                }) or item,
+            )
+            return saved is not None
+        try:
+            accepted = app.state.s03_evaluation_captures.finalize_assessment(
+                capture,
+                outcome=result.outcome.value,
+                passed=result.passed,
+                failed_assertions=result.failed_assertions,
+                missing_evidence=result.missing_evidence,
+                assessment=assessment,
+                persist=persist_assessment,
+            )
+        except Exception:
+            return JSONResponse(status_code=503, content={"error": "evidence_unavailable"}, headers={"Cache-Control": "no-store"})
         if not accepted:
             return JSONResponse(status_code=409, content={"error": "assessment_already_submitted"}, headers={"Cache-Control": "no-store"})
         emit_audit_event(
@@ -1188,6 +1730,16 @@ def create_s04_demo_app(
         result = app.state.s03_evaluation_captures.result(
             run_id, evaluation_correlation_id, actor
         )
+        if result is None and app.state.s03_execution_evidence is not None:
+            bundle = app.state.s03_execution_evidence.find_run_for_actor(
+                run_id, evaluation_correlation_id, actor_id=actor,
+            )
+            if bundle is not None and (bundle.final_result is not None or bundle.deterministic_result is not None):
+                result = {
+                    **(bundle.final_result or bundle.deterministic_result).model_dump(mode="json"),
+                    "assessment_pending": bundle.final_disposition == "assessment_pending",
+                    "assessment": bundle.assessment.model_dump(mode="json") if bundle.assessment else None,
+                }
         if result is None:
             return JSONResponse(
                 status_code=404,

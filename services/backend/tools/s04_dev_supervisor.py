@@ -156,6 +156,22 @@ def backend_config():
 def start_backend(python, config):
     environment = backend_process_environment()
     environment["PYTHONPATH"] = str(BACKEND_ROOT) + os.pathsep + environment.get("PYTHONPATH", "")
+    environment["S03_EXECUTION_EVIDENCE_ENABLED"] = "1"
+    try:
+        revision = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=BACKEND_ROOT,
+            capture_output=True, text=True, check=True, timeout=5,
+        ).stdout.strip()
+        if len(revision) == 40 and all(char in "0123456789abcdef" for char in revision):
+            environment["S03_SOURCE_REVISION"] = revision
+            dirty = bool(subprocess.run(
+                ["git", "status", "--porcelain"], cwd=BACKEND_ROOT,
+                capture_output=True, text=True, check=True, timeout=5,
+            ).stdout.strip())
+            environment["S03_SOURCE_DIRTY"] = "1" if dirty else "0"
+    except (OSError, subprocess.SubprocessError):
+        environment.pop("S03_SOURCE_REVISION", None)
+        environment.pop("S03_SOURCE_DIRTY", None)
     process = subprocess.Popen(
         [str(python), str(DEV_SERVER)],
         cwd=BACKEND_ROOT,
