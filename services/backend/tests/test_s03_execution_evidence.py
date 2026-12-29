@@ -1,6 +1,8 @@
 """Focused persistence and fail-closed validation for development evidence bundles."""
 
 import base64
+import json
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -101,3 +103,22 @@ def test_conditional_update_abort_preserves_the_persisted_bundle(tmp_path):
     before = path.read_bytes()
     assert store.update(request, expected_organization_id=organization, mutate=lambda _item: None) is None
     assert path.read_bytes() == before
+
+
+def test_expired_bundle_is_not_available_and_is_pruned(tmp_path):
+    path = tmp_path / "evidence.dpapi"
+    store = _store(path)
+    request, organization, actor = uuid4(), uuid4(), uuid4()
+    store.create(
+        native_request_id=request, organization_id=organization, actor_id=actor,
+        source_revision=None, source_dirty=None, accounting_before=None,
+    )
+    protected = json.loads(base64.b64decode(path.read_bytes(), validate=True))
+    protected["bundles"][0]["created_at"] = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+    path.write_bytes(base64.b64encode(json.dumps(protected).encode()))
+    assert store.get(request) is None
+    assert store.list_for(organization_id=organization, actor_id=actor) == ()
+    store.prune_expired()
+    assert store.get(request) is None
+    protected = json.loads(base64.b64decode(path.read_bytes(), validate=True))
+    assert protected["bundles"] == []

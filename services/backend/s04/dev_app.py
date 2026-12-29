@@ -625,6 +625,8 @@ def create_s04_demo_app(
     app.state.s03_cloud_budget = getattr(cloud_adapter, "request_budget", None)
     if evidence_store is None and os.environ.get("S03_EXECUTION_EVIDENCE_ENABLED") == "1":
         evidence_store = DevelopmentExecutionEvidenceStore.local_app_data()
+    if evidence_store is not None:
+        evidence_store.prune_expired()
     app.state.s03_execution_evidence = evidence_store
     app.state.s04_last_session_issue = 0.0
     app.state.s04_session_lock = Lock()
@@ -1515,7 +1517,8 @@ def create_s04_demo_app(
                 scenario = app.state.s03_evaluation_scenarios.get(bundle.scenario_id)
                 result = bundle.deterministic_result.model_dump(mode="json") if bundle.deterministic_result else None
                 if (
-                    scenario is not None and scenario.response_quality_rubric is not None
+                    scenario is not None and scenario.version == bundle.scenario_version
+                    and scenario.response_quality_rubric is not None
                     and bundle.final_disposition == "assessment_pending"
                     and isinstance(result, dict) and result.get("passed") is True
                     and bundle.response_sha256 == hashlib.sha256(bundle.approved_synthetic_response.encode("utf-8")).hexdigest()
@@ -1574,9 +1577,12 @@ def create_s04_demo_app(
             bundle = app.state.s03_execution_evidence.find_run_for_actor(
                 payload.run_id, payload.correlation_id, actor_id=DEMO_ACTOR,
             )
+            if bundle is not None and bundle.assessment is not None:
+                return JSONResponse(status_code=409, content={"error": "assessment_already_submitted"}, headers={"Cache-Control": "no-store"})
             scenario = app.state.s03_evaluation_scenarios.get(bundle.scenario_id) if bundle and bundle.scenario_id else None
             if (
-                bundle is not None and scenario is not None and scenario.response_quality_rubric is not None
+                bundle is not None and scenario is not None and scenario.version == bundle.scenario_version
+                and scenario.response_quality_rubric is not None
                 and bundle.final_disposition == "assessment_pending"
                 and bundle.deterministic_result is not None and bundle.deterministic_result.passed is True
                 and bundle.approved_synthetic_response is not None

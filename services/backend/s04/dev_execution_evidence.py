@@ -148,22 +148,37 @@ class DevelopmentExecutionEvidenceStore:
             self._write_unlocked(entries)
         return bundle
 
+    def prune_expired(self) -> None:
+        if not self.path.exists():
+            return
+        with self._locked():
+            self._write_unlocked(self._read_unlocked())
+
+    @staticmethod
+    def _is_retained(item: ExecutionEvidenceBundle) -> bool:
+        created = datetime.fromisoformat(item.created_at)
+        if created.tzinfo is None:
+            raise DevelopmentSecretError("Protected development evidence is invalid")
+        return created >= datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+
     def get(self, native_request_id: UUID) -> ExecutionEvidenceBundle | None:
         with self._locked():
-            return next((item for item in self._read_unlocked() if item.native_request_id == native_request_id), None)
+            return next((item for item in self._read_unlocked()
+                         if item.native_request_id == native_request_id and self._is_retained(item)), None)
 
     def find_run(self, run_id: UUID, correlation_id: UUID, *, organization_id: UUID,
                  actor_id: UUID) -> ExecutionEvidenceBundle | None:
         with self._locked():
             return next((item for item in self._read_unlocked()
                          if item.run_id == run_id and item.correlation_id == correlation_id
-                         and item.organization_id == organization_id and item.actor_id == actor_id), None)
+                         and item.organization_id == organization_id and item.actor_id == actor_id
+                         and self._is_retained(item)), None)
 
     def find_run_for_actor(self, run_id: UUID, correlation_id: UUID, *, actor_id: UUID) -> ExecutionEvidenceBundle | None:
         with self._locked():
             return next((item for item in self._read_unlocked()
                          if item.run_id == run_id and item.correlation_id == correlation_id
-                         and item.actor_id == actor_id), None)
+                         and item.actor_id == actor_id and self._is_retained(item)), None)
 
     def update(self, native_request_id: UUID, *, expected_organization_id: UUID,
                mutate) -> ExecutionEvidenceBundle | None:
@@ -191,7 +206,7 @@ class DevelopmentExecutionEvidenceStore:
             entries = self._read_unlocked()
             cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
             return tuple(item for item in reversed(entries)
-                         if datetime.fromisoformat(item.created_at) >= cutoff
+                         if self._is_retained(item) and datetime.fromisoformat(item.created_at) >= cutoff
                          and item.organization_id == organization_id and item.actor_id == actor_id)[:limit]
 
     @contextmanager
